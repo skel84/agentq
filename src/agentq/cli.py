@@ -23,6 +23,16 @@ def build_parser() -> argparse.ArgumentParser:
     list_parser = subparsers.add_parser("list", help="List local AgentQ tasks")
     list_parser.set_defaults(handler=handle_list)
 
+    graph_parser = subparsers.add_parser("graph", help="Render local AgentQ graphs")
+    graph_subparsers = graph_parser.add_subparsers(dest="graph_command", required=True)
+
+    graph_tasks_parser = graph_subparsers.add_parser(
+        "tasks", help="Write a Mermaid graph of local task dependencies"
+    )
+    graph_tasks_parser.add_argument("--output")
+    graph_tasks_parser.add_argument("--include-completed", action="store_true")
+    graph_tasks_parser.set_defaults(handler=handle_graph_tasks)
+
     doc_parser = subparsers.add_parser("doc", help="Work with task planning docs")
     doc_subparsers = doc_parser.add_subparsers(dest="doc_command", required=True)
 
@@ -141,6 +151,14 @@ def print_rows(rows: list[dict[str, str]]) -> None:
 
 def handle_list(args: argparse.Namespace, service: AgentQService) -> int:
     print_rows(service.store.list_rows())
+    return 0
+
+
+def handle_graph_tasks(args: argparse.Namespace, service: AgentQService) -> int:
+    path = service.graph_tasks(
+        output_path=args.output, include_completed=args.include_completed
+    )
+    print(f"Wrote {path}")
     return 0
 
 

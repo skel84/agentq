@@ -88,8 +88,19 @@ class TaskRecord:
         return str(self.raw.get("agentq_uid", ""))
 
     @property
+    def local_ref(self) -> str | None:
+        value = self.raw.get("agentq_local_ref")
+        return None if value in (None, "") else str(value)
+
+    @property
     def ref(self) -> str:
-        return self.uid or self.id or self.uuid
+        if self.uid:
+            return self.uid
+        if self.local_ref:
+            return self.local_ref
+        if self.id not in (None, "0"):
+            return str(self.id)
+        return self.uuid
 
     @property
     def description(self) -> str:
@@ -98,6 +109,10 @@ class TaskRecord:
     @property
     def status(self) -> str:
         return str(self.raw.get("status", "pending"))
+
+    @property
+    def exec_state(self) -> str:
+        return str(self.raw.get("agentq_exec_state", ""))
 
     @property
     def project(self) -> str | None:
@@ -175,6 +190,13 @@ class TaskRecord:
         if not isinstance(tags, list):
             return ()
         return tuple(str(tag) for tag in tags)
+
+    @property
+    def depends(self) -> tuple[str, ...]:
+        values = self.raw.get("depends", [])
+        if not isinstance(values, list):
+            return ()
+        return tuple(str(value) for value in values if value)
 
 
 def build_github_item(

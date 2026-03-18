@@ -86,6 +86,12 @@ def main() -> int:
     task.setdefault("agentq_mode", "draft")
     task.setdefault("agentq_provider", defaults["provider"])
     task.setdefault("agentq_exec_state", defaults["default_exec_state"])
+    if not task.get("agentq_local_ref"):
+        raw_id = task.get("id")
+        if raw_id not in (None, "", "0"):
+            task["agentq_local_ref"] = str(raw_id)
+        elif task.get("uuid"):
+            task["agentq_local_ref"] = str(task["uuid"]).split("-", 1)[0]
     if defaults["default_project"] and not task.get("project"):
         task["project"] = defaults["default_project"]
     if defaults["default_milestone"] and not task.get("agentq_milestone"):

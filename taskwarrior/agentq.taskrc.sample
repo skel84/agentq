@@ -5,6 +5,9 @@
 uda.agentq_uid.type=string
 uda.agentq_uid.label=UID
 
+uda.agentq_local_ref.type=string
+uda.agentq_local_ref.label=LRef
+
 uda.agentq_provider.type=string
 uda.agentq_provider.label=Prov
 uda.agentq_provider.values=github,linear
@@ -67,13 +70,13 @@ uda.agentq_last_error.type=string
 uda.agentq_last_error.label=Error
 
 report.agentq.description=AgentQ active queue
-report.agentq.columns=id,agentq_provider,agentq_mode,project,agentq_milestone,agentq_doc_status,agentq_doc_path,priority,description,agentq_exec_state,agentq_agent_id,agentq_remote_key,agentq_push_flags
-report.agentq.labels=ID,Prov,Mode,Project,Milestone,DocStat,Doc,P,Description,Exec,Agent,Remote,Dirty
+report.agentq.columns=agentq_local_ref,id,agentq_provider,agentq_mode,project,agentq_milestone,agentq_doc_status,agentq_doc_path,priority,description,agentq_exec_state,agentq_agent_id,agentq_remote_key,agentq_push_flags
+report.agentq.labels=Ref,ID,Prov,Mode,Project,Milestone,DocStat,Doc,P,Description,Exec,Agent,Remote,Dirty
 report.agentq.filter=+agentq status:pending
 report.agentq.sort=urgency-,modified-
 
 report.agentq_all.description=All AgentQ tasks including completed
-report.agentq_all.columns=id,agentq_provider,agentq_mode,status,end,project,agentq_milestone,agentq_doc_status,agentq_doc_path,description,agentq_exec_state,agentq_remote_key,agentq_last_error
-report.agentq_all.labels=ID,Prov,Mode,Status,End,Project,Milestone,DocStat,Doc,Description,Exec,Remote,Error
+report.agentq_all.columns=agentq_local_ref,id,agentq_provider,agentq_mode,status,end,project,agentq_milestone,agentq_doc_status,agentq_doc_path,description,agentq_exec_state,agentq_remote_key,agentq_last_error
+report.agentq_all.labels=Ref,ID,Prov,Mode,Status,End,Project,Milestone,DocStat,Doc,Description,Exec,Remote,Error
 report.agentq_all.filter=+agentq
 report.agentq_all.sort=end-,modified-

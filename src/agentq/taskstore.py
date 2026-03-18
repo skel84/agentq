@@ -45,10 +45,31 @@ class TaskwarriorStore:
             raise TaskStoreError(message)
         return result.stdout
 
-    def list_agentq_tasks(self) -> list[TaskRecord]:
+    def _load_agentq_tasks(self) -> list[TaskRecord]:
         output = self._run("status.any:", f"+{self.config.agent_tag}", "export")
         payload = json.loads(output)
         return [TaskRecord(raw=item) for item in payload]
+
+    def _build_local_ref(self, task: TaskRecord) -> str:
+        if task.id not in (None, "0"):
+            return str(task.id)
+        return task.uuid.split("-", 1)[0]
+
+    def _backfill_local_refs(self, tasks: list[TaskRecord]) -> bool:
+        updated = False
+        for task in tasks:
+            if task.uid or task.local_ref:
+                continue
+            local_ref = self._build_local_ref(task)
+            self._run(task.uuid, "modify", f"agentq_local_ref:{local_ref}")
+            updated = True
+        return updated
+
+    def list_agentq_tasks(self) -> list[TaskRecord]:
+        tasks = self._load_agentq_tasks()
+        if self._backfill_local_refs(tasks):
+            tasks = self._load_agentq_tasks()
+        return tasks
 
     def get_by_uid(self, uid: str) -> TaskRecord | None:
         for task in self.list_agentq_tasks():
@@ -60,6 +81,8 @@ class TaskwarriorStore:
         normalized = ref.strip()
         for task in self.list_agentq_tasks():
             if task.uid == normalized:
+                return task
+            if task.local_ref == normalized:
                 return task
             if task.uuid == normalized:
                 return task

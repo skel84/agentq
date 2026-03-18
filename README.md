@@ -26,6 +26,7 @@ For Linear, set `LINEAR_API_KEY` in your environment and switch `[planner].provi
 
 For local planning drafts, use [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml) and the dedicated Taskwarrior rc in [.agentq-github-task/taskrc](/Users/francesco/repos/agentq/.agentq-github-task/taskrc). Any `task add +agentq ...` run through that rc will be enriched by a local `on-add` hook with `agentq_mode=draft`, the configured provider, the default local project, an optional default milestone, and planning doc UDAs:
 
+- `agentq_local_ref`
 - `agentq_doc_path`
 - `agentq_doc_type`
 - `agentq_doc_status`
@@ -40,6 +41,8 @@ Example:
 
 With the default planning config in [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml), that task will also get a default doc path like `docs/plans/plan-local-draft-workflow.md`.
 
+AgentQ also keeps a stable local ref for draft tasks so they do not collapse to `0` after completion.
+
 To scaffold the markdown file for that task:
 
 ```bash
@@ -48,15 +51,24 @@ PYTHONPATH=src python3 -m agentq --config agentq.github.toml doc init 1
 
 If you want every local planning task to start with a milestone, set `planning.default_milestone` in [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml). If you want to override doc metadata or milestone per task, pass `agentq_doc_path:<path>`, `agentq_doc_type:<type>`, `agentq_doc_status:<status>`, or `agentq_milestone:<value>` to `task add`.
 
+To render the current local task dependency graph as Markdown plus Mermaid:
+
+```bash
+PYTHONPATH=src python3 -m agentq --config agentq.github.toml graph tasks
+```
+
+That writes [docs/plans/task-dependency-graph.md](/Users/francesco/repos/agentq/docs/plans/task-dependency-graph.md) by default.
+
 ## Commands
 
 - `agentq sync pull`
 - `agentq list`
+- `agentq graph tasks`
 - `agentq doc init <ref>`
-- `agentq start <uid> --agent <id>`
-- `agentq block <uid> --reason <text>`
-- `agentq pr <uid> --url <url>`
-- `agentq done <uid>`
+- `agentq start <ref> --agent <id>`
+- `agentq block <ref> --reason <text>`
+- `agentq pr <ref> --url <url>`
+- `agentq done <ref>`
 - `agentq sync push`
 - `agentq doctor`
 

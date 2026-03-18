@@ -13,6 +13,7 @@ from agentq.models import (
     TaskRecord,
 )
 from agentq.planner import PlannerClient
+from agentq.task_graph import write_task_graph_markdown
 from agentq.taskstore import TaskwarriorStore
 
 
@@ -74,6 +75,17 @@ class AgentQService:
         task = self.store.require_ref(ref)
         repo_root = Path(self.store.config.workdir or ".").resolve()
         return init_doc_file(task, repo_root=repo_root, force=force)
+
+    def graph_tasks(
+        self, output_path: str | None = None, include_completed: bool = False
+    ) -> Path:
+        repo_root = Path(self.store.config.workdir or ".").resolve()
+        return write_task_graph_markdown(
+            self.store.list_agentq_tasks(),
+            repo_root=repo_root,
+            output_path=output_path,
+            include_completed=include_completed,
+        )
 
     def block(self, ref: str, reason: str) -> TaskRecord:
         return self.store.set_blocked(ref, reason)
