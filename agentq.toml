@@ -1,0 +1,21 @@
+[planner]
+provider = "github"
+
+[github]
+repo = "skel84/agentq"
+state = "open"
+limit = 200
+include_labels = []
+exclude_labels = []
+ready_label = "agent-ready"
+active_label = "agent-active"
+blocked_label = "agent-blocked"
+
+[taskwarrior]
+command = ["/opt/homebrew/opt/task/bin/task"]
+extra_args = [
+  "rc:.agentq-task/taskrc",
+  "rc.data.location=.agentq-task/data",
+  "rc.confirmation=off",
+  "rc.verbose=nothing",
+]

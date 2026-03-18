@@ -1,0 +1,25 @@
+[planner]
+provider = "github"
+
+[github]
+repo = "skel84/agentq"
+state = "open"
+limit = 200
+include_labels = []
+exclude_labels = []
+ready_label = "agent-ready"
+active_label = "agent-active"
+blocked_label = "agent-blocked"
+
+[planning]
+enabled = true
+trigger_tag = "agentq"
+default_local_project = "agentq"
+default_milestone = ""
+default_exec_state = "queued"
+
+[taskwarrior]
+command = ["/opt/homebrew/opt/task/bin/task"]
+extra_args = [
+  "rc:.agentq-github-task/taskrc",
+]

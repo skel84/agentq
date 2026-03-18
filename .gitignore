@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+
+.agentq-task/data/
+.agentq-linear-task/data/
+.agentq-github-task/data/
+data/

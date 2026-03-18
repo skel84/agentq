@@ -1,0 +1,28 @@
+[planner]
+provider = "linear"
+
+[linear]
+api_key_env = "LINEAR_API_KEY"
+limit = 100
+page_size = 50
+team_keys = ["WIZ"]
+project_names = []
+cycle_names = []
+include_states = []
+exclude_states = []
+
+[linear.state_mapping]
+Todo = "ready"
+"In Progress" = "active"
+Blocked = "blocked"
+Done = "done"
+Canceled = "canceled"
+
+[taskwarrior]
+command = ["/opt/homebrew/opt/task/bin/task"]
+extra_args = [
+  "rc:.agentq-linear-task/taskrc",
+  "rc.data.location=.agentq-linear-task/data",
+  "rc.confirmation=off",
+  "rc.verbose=nothing",
+]

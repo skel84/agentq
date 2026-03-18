@@ -1,0 +1,6 @@
+include taskwarrior/agentq.taskrc.sample
+
+hooks.location=.agentq-github-task/hooks
+data.location=.agentq-github-task/data
+confirmation=off
+verbose=nothing

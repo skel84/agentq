@@ -1,0 +1,48 @@
+[planner]
+provider = "github"
+
+[github]
+repo = "owner/repo"
+state = "all"
+limit = 200
+include_labels = []
+exclude_labels = []
+ready_label = "agent-ready"
+active_label = "agent-active"
+blocked_label = "agent-blocked"
+
+[planning]
+enabled = true
+trigger_tag = "agentq"
+default_local_project = "agentq"
+default_milestone = ""
+default_exec_state = "queued"
+
+[linear]
+api_key_env = "LINEAR_API_KEY"
+team_keys = ["ENG"]
+project_names = []
+cycle_names = []
+include_states = []
+exclude_states = []
+limit = 200
+page_size = 50
+timeout_seconds = 30
+
+[linear.state_mapping]
+Todo = "ready"
+"In Progress" = "active"
+Blocked = "blocked"
+Done = "done"
+Canceled = "canceled"
+
+[taskwarrior]
+# AgentQ runs Taskwarrior via subprocess, so shell aliases do not apply.
+# On this machine, Homebrew installs Taskwarrior here.
+command = ["/opt/homebrew/opt/task/bin/task"]
+extra_args = [
+  "rc:.agentq-task/taskrc",
+  "rc.data.location=.agentq-task/data",
+  "rc.confirmation=off",
+  "rc.verbose=nothing",
+]

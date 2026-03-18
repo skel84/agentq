@@ -1,0 +1,52 @@
+# AgentQ
+
+Small local CLI for working a GitHub or Linear issue queue through Taskwarrior.
+
+Current scope:
+
+- GitHub and Linear
+- Taskwarrior-only local state
+- explicit `sync pull` and `sync push`
+- no SQLite yet
+
+See [docs/taskwarrior-v0.md](/Users/francesco/repos/agentq/docs/taskwarrior-v0.md) for the design.
+
+## Quick Start
+
+1. Copy [taskwarrior/agentq.taskrc.sample](/Users/francesco/repos/agentq/taskwarrior/agentq.taskrc.sample) into your Taskwarrior config.
+2. Copy [agentq.toml.sample](/Users/francesco/repos/agentq/agentq.toml.sample) to `agentq.toml` and set your repo.
+3. Run `python3 -m pip install -e .`
+4. Run `agentq sync pull`
+
+Shell aliases are not used by subprocesses. Point `[taskwarrior].command` at the real Taskwarrior binary.
+
+For Linear, set `LINEAR_API_KEY` in your environment and switch `[planner].provider` to `linear`.
+
+`agentq_milestone` is stored as a UDA. For GitHub it holds the issue milestone title. For Linear it holds the cycle name when present, otherwise the project name.
+
+For local planning drafts, use [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml) and the dedicated Taskwarrior rc in [.agentq-github-task/taskrc](/Users/francesco/repos/agentq/.agentq-github-task/taskrc). Any `task add +agentq ...` run through that rc will be enriched by a local `on-add` hook with `agentq_mode=draft`, the configured provider, the default local project, and an optional default milestone.
+
+Example:
+
+```bash
+/opt/homebrew/opt/task/bin/task \
+  rc:.agentq-github-task/taskrc \
+  add +agentq "Plan local draft workflow"
+```
+
+If you want every local planning task to start with a milestone, set `planning.default_milestone` in [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml). If you want to override it per task, pass `agentq_milestone:<value>` to `task add`.
+
+## Commands
+
+- `agentq sync pull`
+- `agentq list`
+- `agentq start <uid> --agent <id>`
+- `agentq block <uid> --reason <text>`
+- `agentq pr <uid> --url <url>`
+- `agentq done <uid>`
+- `agentq sync push`
+- `agentq doctor`
+
+## Verification Note
+
+The included tests use a fake local task store for unit coverage. In this workspace, live smoke tests use Homebrew's Taskwarrior binary at `/opt/homebrew/opt/task/bin/task`, because `task` itself is occupied by the Go task runner.

@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from agentq.config import AppConfig
+from agentq.github import GitHubClient
+from agentq.linear import LinearClient
+from agentq.service import AgentQService
+from agentq.taskstore import TaskStoreError, TaskwarriorStore
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="agentq")
+    parser.add_argument(
+        "--config",
+        default="agentq.toml",
+        help="Path to agentq.toml configuration file",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    list_parser = subparsers.add_parser("list", help="List local AgentQ tasks")
+    list_parser.set_defaults(handler=handle_list)
+
+    publish_parser = subparsers.add_parser(
+        "publish", help="Publish a local draft task to the configured planner"
+    )
+    publish_parser.add_argument("ref")
+    publish_parser.set_defaults(handler=handle_publish)
+
+    start_parser = subparsers.add_parser("start", help="Mark a task as started")
+    start_parser.add_argument("uid")
+    start_parser.add_argument("--agent", required=True)
+    start_parser.set_defaults(handler=handle_start)
+
+    block_parser = subparsers.add_parser("block", help="Mark a task as blocked")
+    block_parser.add_argument("uid")
+    block_parser.add_argument("--reason", required=True)
+    block_parser.set_defaults(handler=handle_block)
+
+    pr_parser = subparsers.add_parser("pr", help="Attach a PR URL")
+    pr_parser.add_argument("uid")
+    pr_parser.add_argument("--url", required=True)
+    pr_parser.set_defaults(handler=handle_pr)
+
+    done_parser = subparsers.add_parser("done", help="Complete a task locally")
+    done_parser.add_argument("uid")
+    done_parser.set_defaults(handler=handle_done)
+
+    doctor_parser = subparsers.add_parser("doctor", help="Check local AgentQ tasks")
+    doctor_parser.set_defaults(handler=handle_doctor)
+
+    sync_parser = subparsers.add_parser("sync", help="Pull or push sync actions")
+    sync_subparsers = sync_parser.add_subparsers(dest="sync_command", required=True)
+
+    pull_parser = sync_subparsers.add_parser(
+        "pull", help="Pull issues from the configured planner"
+    )
+    pull_parser.set_defaults(handler=handle_sync_pull)
+
+    push_parser = sync_subparsers.add_parser(
+        "push", help="Push local events to the configured planner"
+    )
+    push_parser.set_defaults(handler=handle_sync_push)
+
+    return parser
+
+
+def create_service(config_path: str | Path) -> AgentQService:
+    config = AppConfig.load(config_path)
+    if config.planner.provider == "github":
+        if config.github is None:
+            raise FileNotFoundError(
+                "Missing [github] configuration for planner provider 'github'."
+            )
+        planner = GitHubClient(config.github)
+    elif config.planner.provider == "linear":
+        if config.linear is None:
+            raise FileNotFoundError(
+                "Missing [linear] configuration for planner provider 'linear'."
+            )
+        planner = LinearClient(config.linear)
+    else:
+        raise FileNotFoundError(
+            f"Unsupported planner provider '{config.planner.provider}'."
+        )
+    return AgentQService(
+        planner=planner,
+        store=TaskwarriorStore(config.taskwarrior),
+    )
+
+
+def print_rows(rows: list[dict[str, str]]) -> None:
+    if not rows:
+        print("No AgentQ tasks found.")
+        return
+    headers = [
+        "provider",
+        "mode",
+        "status",
+        "exec_state",
+        "project",
+        "milestone",
+        "description",
+        "uid",
+        "dirty",
+    ]
+    widths = {header: len(header) for header in headers}
+    for row in rows:
+        for header in headers:
+            widths[header] = max(widths[header], len(str(row.get(header, ""))))
+    line = "  ".join(header.ljust(widths[header]) for header in headers)
+    print(line)
+    print("  ".join("-" * widths[header] for header in headers))
+    for row in rows:
+        print(
+            "  ".join(
+                str(row.get(header, "")).ljust(widths[header]) for header in headers
+            )
+        )
+
+
+def handle_list(args: argparse.Namespace, service: AgentQService) -> int:
+    print_rows(service.store.list_rows())
+    return 0
+
+
+def handle_publish(args: argparse.Namespace, service: AgentQService) -> int:
+    task = service.publish(args.ref)
+    print(f"Published {task.uid}")
+    return 0
+
+
+def handle_start(args: argparse.Namespace, service: AgentQService) -> int:
+    task = service.start(args.uid, args.agent)
+    print(f"Started {task.uid}")
+    return 0
+
+
+def handle_block(args: argparse.Namespace, service: AgentQService) -> int:
+    task = service.block(args.uid, args.reason)
+    print(f"Blocked {task.uid}")
+    return 0
+
+
+def handle_pr(args: argparse.Namespace, service: AgentQService) -> int:
+    task = service.pr(args.uid, args.url)
+    print(f"Attached PR to {task.uid}")
+    return 0
+
+
+def handle_done(args: argparse.Namespace, service: AgentQService) -> int:
+    task = service.done(args.uid)
+    print(f"Completed {task.uid}")
+    return 0
+
+
+def handle_doctor(args: argparse.Namespace, service: AgentQService) -> int:
+    issues = service.doctor()
+    if not issues:
+        print("Doctor is clean.")
+        return 0
+    for issue in issues:
+        print(issue)
+    return 1
+
+
+def handle_sync_pull(args: argparse.Namespace, service: AgentQService) -> int:
+    result = service.sync_pull()
+    print(
+        f"Pull complete: created={result.created} updated={result.updated} "
+        f"completed={result.completed} skipped_closed={result.skipped_closed}"
+    )
+    return 0
+
+
+def handle_sync_push(args: argparse.Namespace, service: AgentQService) -> int:
+    result = service.sync_push()
+    print(f"Push complete: pushed={result.pushed} failed={result.failed}")
+    return 0 if result.failed == 0 else 1
+
+
+def main_cli(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        service = create_service(args.config)
+        return args.handler(args, service)
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except TaskStoreError as exc:
+        print(f"Taskwarrior error: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1

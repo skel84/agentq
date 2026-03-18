@@ -1,0 +1,509 @@
+Yes. I’d build this as a small core + provider plugins + one local execution adapter.
+
+The reason this shape works is that Taskwarrior already exposes/export tasks as JSON and hook scripts also consume JSON, while GitHub CLI already handles issues/projects from the terminal and Linear exposes a GraphQL API plus webhooks. Those are exactly the seams you want for a pluggable agent-oriented system.  ￼
+
+1) Product shape
+
+Build one binary/CLI with three layers:
+	1.	Core engine
+	•	normalized work-item model
+	•	sync engine
+	•	conflict resolution
+	•	agent commands
+	2.	Planner plugins
+	•	github
+	•	linear
+	•	later: jira, gitea, etc.
+	3.	Execution adapter
+	•	taskwarrior first
+	•	later you could add a plain SQLite queue or filesystem queue
+
+The key design choice:
+	•	Planner plugin = source of truth for strategic state
+	•	Taskwarrior = local execution queue for agents and for you
+
+That avoids the “two equal masters” problem.
+
+2) Strong rule: ownership boundaries
+
+This is the most important part.
+
+Remote planner owns:
+	•	title
+	•	long description
+	•	canonical status
+	•	labels/tags
+	•	assignee
+	•	milestone / cycle / project / team
+	•	remote URL / issue number
+	•	final done/closed state
+
+Local Taskwarrior owns:
+	•	claimed by which agent
+	•	started timestamp
+	•	current branch
+	•	PR link
+	•	local subtasks
+	•	blocker note
+	•	test status
+	•	retry count
+	•	ephemeral notes
+
+Shared but normalized by core:
+	•	priority
+	•	dependencies
+	•	external references
+	•	checksum / updated_at
+
+That gives you a clean answer to drift:
+	•	pull strategic truth from GitHub/Linear
+	•	keep execution truth local
+	•	only push back a small set of events
+
+3) The abstraction layer
+
+Do not make GitHub and Linear plugins call Taskwarrior directly.
+Make the core mediate everything.
+
+Use two interfaces.
+
+from typing import Protocol, Iterable, Optional
+from dataclasses import dataclass
+from datetime import datetime
+
+@dataclass
+class WorkItem:
+    uid: str                 # stable internal ID: provider:key
+    provider: str            # github / linear
+    remote_key: str          # issue number, issue id
+    title: str
+    body: str
+    status: str              # normalized: backlog, ready, active, blocked, done, canceled
+    priority: Optional[int]
+    labels: list[str]
+    project: Optional[str]
+    cycle: Optional[str]
+    assignee: Optional[str]
+    repo: Optional[str]
+    deps: list[str]
+    url: Optional[str]
+    updated_at: datetime
+    fingerprint: str         # hash of remote strategic fields
+
+@dataclass
+class ExecutionItem:
+    uid: str                 # same internal ID
+    local_id: Optional[str]  # taskwarrior UUID
+    exec_state: str          # queued, claimed, active, blocked, done
+    agent_id: Optional[str]
+    branch: Optional[str]
+    pr_url: Optional[str]
+    test_status: Optional[str]
+    note: Optional[str]
+    updated_at: datetime
+
+class PlannerPlugin(Protocol):
+    def pull(self, cursor: Optional[str]) -> tuple[list[WorkItem], Optional[str]]: ...
+    def get(self, uid: str) -> WorkItem: ...
+    def create(self, item: WorkItem) -> WorkItem: ...
+    def update(self, before: WorkItem, after: WorkItem) -> WorkItem: ...
+    def transition(self, uid: str, target_status: str) -> WorkItem: ...
+    def comment(self, uid: str, body: str) -> None: ...
+    def capabilities(self) -> dict: ...
+
+class ExecutionAdapter(Protocol):
+    def upsert(self, item: WorkItem, state: Optional[ExecutionItem]) -> ExecutionItem: ...
+    def claim_next(self, agent_id: str, query: str | None = None) -> ExecutionItem | None: ...
+    def update_state(self, uid: str, **fields) -> ExecutionItem: ...
+    def complete(self, uid: str) -> ExecutionItem: ...
+    def list_ready(self) -> list[ExecutionItem]: ...
+
+4) Normalized status model
+
+You need one internal state machine that all plugins map into.
+
+Use this:
+	•	backlog
+	•	ready
+	•	active
+	•	blocked
+	•	done
+	•	canceled
+
+Mappings:
+
+GitHub
+	•	open issue with no “blocked” label → ready
+	•	issue linked to active PR or agent claimed → active
+	•	issue with blocked label → blocked
+	•	closed → done or canceled based on reason/comment convention
+
+Linear
+	•	map workflow states to normalized states
+	•	Canceled → canceled
+	•	completed state → done
+	•	in-progress state → active
+	•	blocked state → blocked
+
+Keep that mapping in plugin config, not hardcoded.
+
+5) Plugin model
+
+Make plugins capability-based, not assumption-based.
+
+Every planner plugin exposes:
+
+{
+  "supports_comments": true,
+  "supports_webhooks": true,
+  "supports_projects": true,
+  "supports_cycles": false,
+  "supports_estimates": false,
+  "supports_dependencies": "partial"
+}
+
+Why: GitHub and Linear are not the same shape.
+	•	GitHub CLI is centered around issues and projects in the terminal, and project edits require the project auth scope.  ￼
+	•	Linear’s public API is GraphQL and it also supports webhooks, which makes richer sync easier.  ￼
+
+So the core should ask:
+	•	“can this provider transition status?”
+	•	“can this provider receive webhook pushes?”
+	•	“can this provider attach items to projects/cycles?”
+
+not:
+	•	“is this GitHub?”
+
+6) MVP scope
+
+Build this in two passes, not all at once.
+
+Pass 1: GitHub + Taskwarrior
+
+This gets the architecture right with the least complexity.
+
+Commands:
+
+agentq sync pull
+agentq list
+agentq pick
+agentq claim <uid>
+agentq start <uid>
+agentq block <uid> --reason "waiting on API decision"
+agentq branch <uid>
+agentq pr <uid>
+agentq done <uid>
+agentq sync push
+agentq doctor
+
+Behavior:
+	•	pull GitHub issues matching repo/label/project filters
+	•	materialize only selected ones into Taskwarrior
+	•	claim/start/block/done locally
+	•	push back:
+	•	comment
+	•	status/label transition
+	•	PR URL
+	•	close when merged
+
+Pass 2: Linear plugin
+
+Same CLI, same core, different planner plugin.
+
+Behavior:
+	•	pull Linear issues by team/project/cycle/state
+	•	map workflow states to normalized states
+	•	push comments / transitions / PR references
+
+7) Repository layout
+
+I’d structure it like this:
+
+agentq/
+  pyproject.toml
+  src/agentq/
+    cli.py
+    config.py
+    core/
+      models.py
+      sync.py
+      state_machine.py
+      conflict.py
+      events.py
+    plugins/
+      base.py
+      registry.py
+      github/
+        plugin.py
+        mapper.py
+        auth.py
+      linear/
+        plugin.py
+        mapper.py
+        auth.py
+    adapters/
+      taskwarrior/
+        adapter.py
+        mapper.py
+    storage/
+      sqlite.py
+    tests/
+      contract/
+      fixtures/
+
+Use:
+	•	Python 3.12
+	•	Typer for CLI
+	•	Pydantic for config/data validation
+	•	SQLite for local metadata/cursors/leases
+	•	subprocess to task export / task add / task modify first
+	•	HTTP client for Linear
+	•	gh subprocess first for GitHub MVP, native API later if needed
+
+8) Local storage you still need
+
+Even with Taskwarrior, you still need a tiny local DB.
+
+Use SQLite for:
+	•	plugin cursors
+	•	sync journal
+	•	remote ↔ local ID mapping
+	•	leases for agents
+	•	fingerprints for change detection
+	•	event outbox for retries
+
+Taskwarrior should not be your only database because it is your queue, not your integration ledger.
+
+9) Sync design
+
+Use pull-first, push-selectively.
+
+Pull
+	•	fetch remote issues since last cursor
+	•	normalize into WorkItem
+	•	compare fingerprint
+	•	create/update corresponding Taskwarrior task if item is in active scope
+
+Push
+
+Only push these local events:
+	•	claimed
+	•	blocked
+	•	pr_opened
+	•	done
+	•	note_added
+
+Do not push every local note/subtask.
+
+This keeps the system sane.
+
+10) How Taskwarrior fits
+
+Taskwarrior is your execution surface because its export output is machine-readable JSON and hooks are JSON-based too. That makes it easy to build automation around it without scraping terminal output.  ￼
+
+Concretely:
+	•	one remote work item becomes one Taskwarrior task
+	•	local child subtasks stay local by default
+	•	tags encode provider and repo, for example:
+	•	+github
+	•	+linear
+	•	+repo_api
+	•	+agent
+
+UDAs:
+	•	provider
+	•	remote_key
+	•	remote_url
+	•	project
+	•	cycle
+	•	branch
+	•	pr_url
+	•	agent_id
+
+11) GitHub plugin plan
+
+Start with gh, because for a solo CLI-heavy workflow it is the fastest path.
+
+GitHub CLI already supports issues and projects, and issue/project operations requiring projects need the project scope.  ￼
+
+MVP implementation
+	•	pull()
+	•	call gh issue list --json ...
+	•	optionally call project commands if you want project metadata
+	•	get()
+	•	gh issue view
+	•	comment()
+	•	gh issue comment
+	•	transition()
+	•	label-based first, close/reopen second
+	•	update()
+	•	gh issue edit
+
+GitHub-specific config
+
+planner:
+  plugin: github
+  github:
+    owner: my-org
+    repo: my-repo
+    query:
+      labels: [agent-ready]
+      exclude_labels: [epic, meta]
+      state: open
+    status_mapping:
+      blocked_label: blocked
+      ready_label: ready
+      active_label: active
+
+Push-back rule
+
+For GitHub, I would initially avoid trying to mutate Projects too aggressively. Push:
+	•	comments
+	•	close/reopen
+	•	a small label/status vocabulary
+
+That’s enough for MVP.
+
+12) Linear plugin plan
+
+Linear’s developer docs expose a GraphQL API and webhooks, so this plugin should be cleaner than GitHub long-term even if GitHub is faster to bootstrap.  ￼
+
+MVP implementation
+	•	use GraphQL queries for:
+	•	issue list by team/project/cycle/state
+	•	single issue fetch
+	•	issue comments
+	•	issue transitions
+	•	add webhook receiver later for near-real-time sync
+
+Linear-specific config
+
+planner:
+  plugin: linear
+  linear:
+    team: CORE
+    include_projects: [Agent Queue]
+    include_states: [Backlog, Todo, In Progress, Blocked]
+    status_mapping:
+      Todo: ready
+      "In Progress": active
+      Blocked: blocked
+      Done: done
+      Canceled: canceled
+
+Linear push-back
+
+Push:
+	•	comment
+	•	state transition
+	•	optional assignee change
+	•	PR link in comment or issue field
+
+13) Agent loop
+
+Once the core and plugins exist, the agent loop is straightforward:
+	1.	sync pull
+	2.	pick next ready local task
+	3.	create branch name
+	4.	work
+	5.	run tests
+	6.	store test result locally
+	7.	open PR
+	8.	sync push
+	9.	mark done when merged
+
+A useful command flow:
+
+agentq sync pull
+agentq pick --agent claude-code
+agentq start provider:github repo:api
+agentq branch github:my-org/my-repo#123
+agentq note github:my-org/my-repo#123 "failing test reproduced"
+agentq pr github:my-org/my-repo#123 --url <pr-url>
+agentq done github:my-org/my-repo#123
+agentq sync push
+
+14) Contract tests
+
+This is non-negotiable if you want pluggability.
+
+Every planner plugin must pass the same test suite:
+	•	can pull a page of issues
+	•	can fetch one item
+	•	can transition to active
+	•	can transition to blocked
+	•	can comment
+	•	can transition to done
+	•	preserves stable internal UID
+	•	maps remote status correctly
+
+Every execution adapter must pass:
+	•	create local item
+	•	idempotent upsert
+	•	claim exactly once
+	•	block
+	•	complete
+	•	preserve remote UID mapping
+
+This is what keeps GitHub and Linear plugins honest.
+
+15) Conflict resolution
+
+Use very boring rules.
+	•	Remote strategic fields win unless the local event is explicitly pushable.
+	•	Local execution fields always win.
+	•	If both changed strategic fields since last sync:
+	•	do not auto-merge body/title
+	•	mark conflict
+	•	require manual resolution or a specific command
+
+Use fingerprint hashes so you know whether the remote strategic surface changed.
+
+16) Delivery plan
+
+Week 1
+	•	repo scaffold
+	•	config loader
+	•	normalized models
+	•	SQLite mapping store
+	•	plugin registry
+	•	taskwarrior adapter read/write
+
+Week 2
+	•	GitHub plugin with pull, get, comment, transition, done
+	•	sync pull
+	•	sync push
+	•	pick, claim, block, done
+
+Week 3
+	•	branch / PR helper commands
+	•	conflict handling
+	•	contract tests
+	•	dry-run mode
+	•	doctor command
+
+Week 4
+	•	Linear plugin
+	•	mapping config
+	•	webhook receiver for Linear
+	•	docs and sample configs
+
+17) What not to build yet
+
+Do not build these in v1:
+	•	full two-way body/description sync
+	•	project field parity across providers
+	•	dependency graph UI
+	•	multi-agent distributed locking across machines
+	•	automatic subtask creation from LLM output
+	•	semantic prioritization
+
+All of that is tempting and all of it will slow you down.
+
+18) The one-sentence implementation strategy
+
+Build a provider-agnostic core that syncs strategic work items from a planner plugin into Taskwarrior as a local execution queue, then only push back a tiny, explicit set of agent-generated events.
+
+That is the version that stays pluggable and doesn’t rot.
+
+The next useful step is a repo skeleton with the interfaces, a fake provider, and the Taskwarrior adapter first.
