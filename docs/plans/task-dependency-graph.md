@@ -1,0 +1,24 @@
+# Task Dependency Graph
+
+Generated from local AgentQ tasks.
+
+```mermaid
+flowchart TD
+  T1["1 Add planning impact command"]
+  T2["2 Add planning doc lint command"]
+  T3["3 Add planning questions command"]
+  T4["4 Add doc enrich command"]
+  T5["5 Add planning split command"]
+
+  T1 --> T4
+  T2 --> T5
+  T4 --> T5
+```
+
+## Tasks
+
+- `1` `pending` `active` Add planning impact command (depends: -)
+- `2` `pending` `queued` Add planning doc lint command (depends: -)
+- `3` `pending` `queued` Add planning questions command (depends: -)
+- `4` `pending` `queued` Add doc enrich command (depends: 1)
+- `5` `pending` `queued` Add planning split command (depends: 2, 4)
