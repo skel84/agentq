@@ -140,10 +140,26 @@ class GitHubClient:
         )
 
     def _draft_body(self, task: TaskRecord) -> str:
+        sections = ["Published from a local AgentQ draft task."]
+
+        planning_lines: list[str] = []
+        if task.doc_path:
+            planning_lines.append(f"- Planning doc: `{task.doc_path}`")
+        if task.doc_type:
+            planning_lines.append(f"- Doc type: `{task.doc_type}`")
+        if task.doc_status:
+            planning_lines.append(f"- Doc status: `{task.doc_status}`")
+        if task.milestone:
+            planning_lines.append(f"- Milestone: `{task.milestone}`")
+        if planning_lines:
+            sections.append("## Planning Metadata\n" + "\n".join(planning_lines))
+
         notes = [note.strip() for note in task.annotations if note.strip()]
-        if not notes:
-            return ""
-        return "\n\n".join(notes)
+        if notes:
+            sections.append(
+                "## Local Notes\n" + "\n".join(f"- {note}" for note in notes)
+            )
+        return "\n\n".join(sections)
 
     def _label_exists(self, label_name: str) -> bool:
         if self._label_cache is None:

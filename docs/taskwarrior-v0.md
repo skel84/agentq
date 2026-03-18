@@ -82,6 +82,12 @@ Remote metadata:
   - SHA-256 of the remote strategic fields
 - `agentq_milestone` string
   - GitHub milestone title, or Linear cycle/project grouping for v0
+- `agentq_doc_path` string
+  - repo-relative planning doc path, for example `docs/plans/task-doc-metadata.md`
+- `agentq_doc_type` string
+  - planning doc kind, for example `design`
+- `agentq_doc_status` string
+  - planning doc state, for example `draft`
 - `agentq_mode` string
   - `tracked` for synced remote items, `draft` for local planning items
 
@@ -111,7 +117,7 @@ Use native Taskwarrior fields instead of inventing duplicates:
 - annotations for local notes
 - tags such as `+agentq` and `+github`
 
-For local planning, add tasks directly in Taskwarrior with `+agentq` and let an `on-add` hook prefill draft metadata like `agentq_mode`, provider, local project, and an optional default milestone.
+For local planning, add tasks directly in Taskwarrior with `+agentq` and let an `on-add` hook prefill draft metadata like `agentq_mode`, provider, local project, an optional default milestone, and doc UDAs such as `agentq_doc_path`.
 
 ## Task Shape
 
@@ -162,6 +168,12 @@ This is enough:
 - `agentq doctor`
 
 Do not build `pick`, `claim`, `branch`, or webhook sync yet.
+
+For planning-heavy local work, add one more command:
+
+- `agentq doc init <ref>`
+
+This scaffolds the markdown file named by `agentq_doc_path` without creating or mutating a remote issue.
 
 ## Pull Algorithm
 

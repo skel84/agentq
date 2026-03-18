@@ -270,6 +270,7 @@ class TaskwarriorStore:
         for task in self.list_agentq_tasks():
             rows.append(
                 {
+                    "ref": task.ref,
                     "uuid": task.uuid,
                     "project": task.project or "",
                     "provider": task.provider,
@@ -277,8 +278,9 @@ class TaskwarriorStore:
                     "status": task.status,
                     "exec_state": str(task.raw.get("agentq_exec_state", "")),
                     "milestone": task.milestone or "",
+                    "doc_status": task.doc_status or "",
+                    "doc_path": task.doc_path or "",
                     "description": task.description,
-                    "uid": task.uid,
                     "dirty": ",".join(task.push_flags),
                 }
             )

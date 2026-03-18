@@ -23,6 +23,16 @@ def build_parser() -> argparse.ArgumentParser:
     list_parser = subparsers.add_parser("list", help="List local AgentQ tasks")
     list_parser.set_defaults(handler=handle_list)
 
+    doc_parser = subparsers.add_parser("doc", help="Work with task planning docs")
+    doc_subparsers = doc_parser.add_subparsers(dest="doc_command", required=True)
+
+    doc_init_parser = doc_subparsers.add_parser(
+        "init", help="Create the planning doc file for a task"
+    )
+    doc_init_parser.add_argument("ref")
+    doc_init_parser.add_argument("--force", action="store_true")
+    doc_init_parser.set_defaults(handler=handle_doc_init)
+
     publish_parser = subparsers.add_parser(
         "publish", help="Publish a local draft task to the configured planner"
     )
@@ -96,14 +106,16 @@ def print_rows(rows: list[dict[str, str]]) -> None:
         print("No AgentQ tasks found.")
         return
     headers = [
+        "ref",
         "provider",
         "mode",
         "status",
         "exec_state",
         "project",
         "milestone",
+        "doc_status",
+        "doc_path",
         "description",
-        "uid",
         "dirty",
     ]
     widths = {header: len(header) for header in headers}
@@ -123,6 +135,12 @@ def print_rows(rows: list[dict[str, str]]) -> None:
 
 def handle_list(args: argparse.Namespace, service: AgentQService) -> int:
     print_rows(service.store.list_rows())
+    return 0
+
+
+def handle_doc_init(args: argparse.Namespace, service: AgentQService) -> int:
+    path = service.init_doc(args.ref, force=args.force)
+    print(f"Initialized {path}")
     return 0
 
 

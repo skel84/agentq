@@ -24,7 +24,11 @@ For Linear, set `LINEAR_API_KEY` in your environment and switch `[planner].provi
 
 `agentq_milestone` is stored as a UDA. For GitHub it holds the issue milestone title. For Linear it holds the cycle name when present, otherwise the project name.
 
-For local planning drafts, use [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml) and the dedicated Taskwarrior rc in [.agentq-github-task/taskrc](/Users/francesco/repos/agentq/.agentq-github-task/taskrc). Any `task add +agentq ...` run through that rc will be enriched by a local `on-add` hook with `agentq_mode=draft`, the configured provider, the default local project, and an optional default milestone.
+For local planning drafts, use [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml) and the dedicated Taskwarrior rc in [.agentq-github-task/taskrc](/Users/francesco/repos/agentq/.agentq-github-task/taskrc). Any `task add +agentq ...` run through that rc will be enriched by a local `on-add` hook with `agentq_mode=draft`, the configured provider, the default local project, an optional default milestone, and planning doc UDAs:
+
+- `agentq_doc_path`
+- `agentq_doc_type`
+- `agentq_doc_status`
 
 Example:
 
@@ -34,12 +38,21 @@ Example:
   add +agentq "Plan local draft workflow"
 ```
 
-If you want every local planning task to start with a milestone, set `planning.default_milestone` in [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml). If you want to override it per task, pass `agentq_milestone:<value>` to `task add`.
+With the default planning config in [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml), that task will also get a default doc path like `docs/plans/plan-local-draft-workflow.md`.
+
+To scaffold the markdown file for that task:
+
+```bash
+PYTHONPATH=src python3 -m agentq --config agentq.github.toml doc init 1
+```
+
+If you want every local planning task to start with a milestone, set `planning.default_milestone` in [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml). If you want to override doc metadata or milestone per task, pass `agentq_doc_path:<path>`, `agentq_doc_type:<type>`, `agentq_doc_status:<status>`, or `agentq_milestone:<value>` to `task add`.
 
 ## Commands
 
 - `agentq sync pull`
 - `agentq list`
+- `agentq doc init <ref>`
 - `agentq start <uid> --agent <id>`
 - `agentq block <uid> --reason <text>`
 - `agentq pr <uid> --url <url>`

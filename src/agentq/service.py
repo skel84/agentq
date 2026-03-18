@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
+from agentq.documents import init_doc_file
 from agentq.models import (
     PUSH_FLAG_BLOCK,
     PUSH_FLAG_DONE,
@@ -67,6 +69,11 @@ class AgentQService:
             raise ValueError(f"Task {ref} is not a draft task")
         item = self.planner.create_from_draft(task)
         return self.store.promote_draft(ref, item)
+
+    def init_doc(self, ref: str, force: bool = False) -> Path:
+        task = self.store.require_ref(ref)
+        repo_root = Path(self.store.config.workdir or ".").resolve()
+        return init_doc_file(task, repo_root=repo_root, force=force)
 
     def block(self, uid: str, reason: str) -> TaskRecord:
         return self.store.set_blocked(uid, reason)

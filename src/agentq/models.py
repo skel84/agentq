@@ -88,6 +88,10 @@ class TaskRecord:
         return str(self.raw.get("agentq_uid", ""))
 
     @property
+    def ref(self) -> str:
+        return self.uid or self.id or self.uuid
+
+    @property
     def description(self) -> str:
         return str(self.raw.get("description", ""))
 
@@ -109,12 +113,32 @@ class TaskRecord:
         return str(self.raw.get("agentq_remote_status", ""))
 
     @property
+    def remote_url(self) -> str | None:
+        value = self.raw.get("agentq_remote_url")
+        return None if value in (None, "") else str(value)
+
+    @property
     def provider(self) -> str:
         return str(self.raw.get("agentq_provider", ""))
 
     @property
     def milestone(self) -> str | None:
         value = self.raw.get("agentq_milestone")
+        return None if value in (None, "") else str(value)
+
+    @property
+    def doc_path(self) -> str | None:
+        value = self.raw.get("agentq_doc_path")
+        return None if value in (None, "") else str(value)
+
+    @property
+    def doc_type(self) -> str | None:
+        value = self.raw.get("agentq_doc_type")
+        return None if value in (None, "") else str(value)
+
+    @property
+    def doc_status(self) -> str | None:
+        value = self.raw.get("agentq_doc_status")
         return None if value in (None, "") else str(value)
 
     @property
