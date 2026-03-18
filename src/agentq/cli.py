@@ -39,23 +39,29 @@ def build_parser() -> argparse.ArgumentParser:
     publish_parser.add_argument("ref")
     publish_parser.set_defaults(handler=handle_publish)
 
-    start_parser = subparsers.add_parser("start", help="Mark a task as started")
-    start_parser.add_argument("uid")
+    start_parser = subparsers.add_parser(
+        "start", help="Mark a task as started by AgentQ ref"
+    )
+    start_parser.add_argument("ref")
     start_parser.add_argument("--agent", required=True)
     start_parser.set_defaults(handler=handle_start)
 
-    block_parser = subparsers.add_parser("block", help="Mark a task as blocked")
-    block_parser.add_argument("uid")
+    block_parser = subparsers.add_parser(
+        "block", help="Mark a task as blocked by AgentQ ref"
+    )
+    block_parser.add_argument("ref")
     block_parser.add_argument("--reason", required=True)
     block_parser.set_defaults(handler=handle_block)
 
-    pr_parser = subparsers.add_parser("pr", help="Attach a PR URL")
-    pr_parser.add_argument("uid")
+    pr_parser = subparsers.add_parser("pr", help="Attach a PR URL by AgentQ ref")
+    pr_parser.add_argument("ref")
     pr_parser.add_argument("--url", required=True)
     pr_parser.set_defaults(handler=handle_pr)
 
-    done_parser = subparsers.add_parser("done", help="Complete a task locally")
-    done_parser.add_argument("uid")
+    done_parser = subparsers.add_parser(
+        "done", help="Complete a task locally by AgentQ ref"
+    )
+    done_parser.add_argument("ref")
     done_parser.set_defaults(handler=handle_done)
 
     doctor_parser = subparsers.add_parser("doctor", help="Check local AgentQ tasks")
@@ -151,26 +157,26 @@ def handle_publish(args: argparse.Namespace, service: AgentQService) -> int:
 
 
 def handle_start(args: argparse.Namespace, service: AgentQService) -> int:
-    task = service.start(args.uid, args.agent)
-    print(f"Started {task.uid}")
+    task = service.start(args.ref, args.agent)
+    print(f"Started {task.ref}")
     return 0
 
 
 def handle_block(args: argparse.Namespace, service: AgentQService) -> int:
-    task = service.block(args.uid, args.reason)
-    print(f"Blocked {task.uid}")
+    task = service.block(args.ref, args.reason)
+    print(f"Blocked {task.ref}")
     return 0
 
 
 def handle_pr(args: argparse.Namespace, service: AgentQService) -> int:
-    task = service.pr(args.uid, args.url)
-    print(f"Attached PR to {task.uid}")
+    task = service.pr(args.ref, args.url)
+    print(f"Attached PR to {task.ref}")
     return 0
 
 
 def handle_done(args: argparse.Namespace, service: AgentQService) -> int:
-    task = service.done(args.uid)
-    print(f"Completed {task.uid}")
+    task = service.done(args.ref)
+    print(f"Completed {task.ref}")
     return 0
 
 

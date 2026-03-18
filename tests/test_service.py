@@ -56,6 +56,21 @@ def make_task(
     )
 
 
+def make_draft_task(ref_id: int = 1, status: str = "pending") -> TaskRecord:
+    return TaskRecord(
+        raw={
+            "id": ref_id,
+            "uuid": f"uuid-draft-{ref_id}",
+            "status": status,
+            "description": "Draft task",
+            "agentq_mode": "draft",
+            "agentq_provider": "github",
+            "agentq_exec_state": "queued",
+            "agentq_push_flags": "",
+        }
+    )
+
+
 @dataclass
 class FakeGitHubClient:
     provider: str
@@ -125,36 +140,43 @@ class FakeStore:
         self.completed.append(uid)
         return task
 
-    def set_started(self, uid: str, agent_id: str) -> TaskRecord:
-        task = self.tasks[uid]
+    def set_started(self, ref: str, agent_id: str) -> TaskRecord:
+        task = self.require_ref(ref)
         task.raw["agentq_agent_id"] = agent_id
-        task.raw["agentq_push_flags"] = merge_push_flags(
-            task.raw.get("agentq_push_flags"), "start"
-        )
+        task.raw["agentq_exec_state"] = "active"
+        if task.mode != "draft":
+            task.raw["agentq_push_flags"] = merge_push_flags(
+                task.raw.get("agentq_push_flags"), "start"
+            )
         return task
 
-    def set_blocked(self, uid: str, reason: str) -> TaskRecord:
-        task = self.tasks[uid]
+    def set_blocked(self, ref: str, reason: str) -> TaskRecord:
+        task = self.require_ref(ref)
         task.raw["agentq_block_reason"] = reason
-        task.raw["agentq_push_flags"] = merge_push_flags(
-            task.raw.get("agentq_push_flags"), "block"
-        )
+        task.raw["agentq_exec_state"] = "blocked"
+        if task.mode != "draft":
+            task.raw["agentq_push_flags"] = merge_push_flags(
+                task.raw.get("agentq_push_flags"), "block"
+            )
         return task
 
-    def set_pr(self, uid: str, url: str) -> TaskRecord:
-        task = self.tasks[uid]
+    def set_pr(self, ref: str, url: str) -> TaskRecord:
+        task = self.require_ref(ref)
         task.raw["agentq_pr_url"] = url
-        task.raw["agentq_push_flags"] = merge_push_flags(
-            task.raw.get("agentq_push_flags"), "pr"
-        )
+        if task.mode != "draft":
+            task.raw["agentq_push_flags"] = merge_push_flags(
+                task.raw.get("agentq_push_flags"), "pr"
+            )
         return task
 
-    def set_done(self, uid: str) -> TaskRecord:
-        task = self.tasks[uid]
+    def set_done(self, ref: str) -> TaskRecord:
+        task = self.require_ref(ref)
         task.raw["status"] = "completed"
-        task.raw["agentq_push_flags"] = merge_push_flags(
-            task.raw.get("agentq_push_flags"), "done"
-        )
+        task.raw["agentq_exec_state"] = "done"
+        if task.mode != "draft":
+            task.raw["agentq_push_flags"] = merge_push_flags(
+                task.raw.get("agentq_push_flags"), "done"
+            )
         return task
 
     def clear_push_state(
@@ -194,6 +216,19 @@ class FakeStore:
         task.raw["agentq_provider"] = issue.provider
         task.raw["agentq_remote_key"] = issue.remote_key
         task.raw["agentq_remote_status"] = issue.remote_status
+        push_flags = str(task.raw.get("agentq_push_flags", ""))
+        if task.raw.get("agentq_exec_state") == "active":
+            push_flags = merge_push_flags(push_flags, "start")
+        elif task.raw.get("agentq_exec_state") == "blocked":
+            push_flags = merge_push_flags(push_flags, "block")
+        elif (
+            task.raw.get("agentq_exec_state") == "done"
+            or task.raw.get("status") == "completed"
+        ):
+            push_flags = merge_push_flags(push_flags, "done")
+        if task.raw.get("agentq_pr_url"):
+            push_flags = merge_push_flags(push_flags, "pr")
+        task.raw["agentq_push_flags"] = push_flags
         self.tasks[issue.uid] = task
         return task
 
@@ -389,16 +424,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(store.doctor(), [])
 
     def test_publish_promotes_draft_task(self) -> None:
-        draft = TaskRecord(
-            raw={
-                "id": 1,
-                "uuid": "uuid-draft",
-                "status": "pending",
-                "description": "Publish draft",
-                "agentq_mode": "draft",
-                "agentq_provider": "github",
-            }
-        )
+        draft = make_draft_task()
+        draft.raw["description"] = "Publish draft"
         planner = FakeGitHubClient(provider="github", issues=[], calls=[])
         store = FakeStore(
             tasks={"1": draft},
@@ -415,6 +442,47 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(planner.calls, ["create:Publish draft"])
         self.assertEqual(result.raw["agentq_mode"], "tracked")
         self.assertEqual(result.raw["agentq_uid"], "github:owner/repo#9")
+
+    def test_draft_tasks_can_start_locally_without_push_flags(self) -> None:
+        draft = make_draft_task()
+        planner = FakeGitHubClient(provider="github", issues=[], calls=[])
+        store = FakeStore(
+            tasks={"1": draft},
+            created=[],
+            updated=[],
+            completed=[],
+            cleared=[],
+            errors=[],
+        )
+        service = AgentQService(planner=planner, store=store)
+
+        result = service.start("1", "agent-1")
+
+        self.assertEqual(result.raw["agentq_exec_state"], "active")
+        self.assertEqual(result.raw["agentq_agent_id"], "agent-1")
+        self.assertEqual(result.raw["agentq_push_flags"], "")
+        self.assertEqual(planner.calls, [])
+
+    def test_publish_carries_local_draft_state_into_pending_push_flags(self) -> None:
+        draft = make_draft_task()
+        draft.raw["description"] = "Publish active draft"
+        draft.raw["agentq_exec_state"] = "active"
+        draft.raw["agentq_pr_url"] = "https://github.com/owner/repo/pull/10"
+        planner = FakeGitHubClient(provider="github", issues=[], calls=[])
+        store = FakeStore(
+            tasks={"1": draft},
+            created=[],
+            updated=[],
+            completed=[],
+            cleared=[],
+            errors=[],
+        )
+        service = AgentQService(planner=planner, store=store)
+
+        result = service.publish("1")
+
+        self.assertEqual(result.raw["agentq_mode"], "tracked")
+        self.assertEqual(result.raw["agentq_push_flags"], "start,pr")
 
 
 if __name__ == "__main__":

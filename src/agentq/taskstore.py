@@ -131,9 +131,30 @@ class TaskwarriorStore:
             raise TaskStoreError(f"Task not found: {ref}")
         return task
 
-    def set_started(self, uid: str, agent_id: str) -> TaskRecord:
-        task = self.require(uid)
-        push_flags = merge_push_flags(task.raw.get("agentq_push_flags"), "start")
+    def _reload_task(self, task: TaskRecord) -> TaskRecord:
+        return self.require_ref(task.uid or task.uuid)
+
+    def _merge_push_flags_for_task(self, task: TaskRecord, *flags: str) -> str:
+        if task.mode == "draft" or not task.uid:
+            return str(task.raw.get("agentq_push_flags", ""))
+        return merge_push_flags(task.raw.get("agentq_push_flags"), *flags)
+
+    def _publish_push_flags(self, task: TaskRecord) -> str:
+        push_flags = str(task.raw.get("agentq_push_flags", ""))
+        exec_state = str(task.raw.get("agentq_exec_state", "")).strip()
+        if exec_state == "active":
+            push_flags = merge_push_flags(push_flags, "start")
+        elif exec_state == "blocked":
+            push_flags = merge_push_flags(push_flags, "block")
+        elif exec_state == "done" or task.status == "completed":
+            push_flags = merge_push_flags(push_flags, "done")
+        if task.pr_url:
+            push_flags = merge_push_flags(push_flags, "pr")
+        return push_flags
+
+    def set_started(self, ref: str, agent_id: str) -> TaskRecord:
+        task = self.require_ref(ref)
+        push_flags = self._merge_push_flags_for_task(task, "start")
         self._run(
             task.uuid,
             "modify",
@@ -142,11 +163,11 @@ class TaskwarriorStore:
             f"agentq_agent_id:{agent_id}",
             f"agentq_push_flags:{push_flags}",
         )
-        return self.require(uid)
+        return self._reload_task(task)
 
-    def set_blocked(self, uid: str, reason: str) -> TaskRecord:
-        task = self.require(uid)
-        push_flags = merge_push_flags(task.raw.get("agentq_push_flags"), "block")
+    def set_blocked(self, ref: str, reason: str) -> TaskRecord:
+        task = self.require_ref(ref)
+        push_flags = self._merge_push_flags_for_task(task, "block")
         self._run(
             task.uuid,
             "modify",
@@ -155,22 +176,22 @@ class TaskwarriorStore:
             f"agentq_push_flags:{push_flags}",
         )
         self._run(task.uuid, "annotate", reason)
-        return self.require(uid)
+        return self._reload_task(task)
 
-    def set_pr(self, uid: str, url: str) -> TaskRecord:
-        task = self.require(uid)
-        push_flags = merge_push_flags(task.raw.get("agentq_push_flags"), "pr")
+    def set_pr(self, ref: str, url: str) -> TaskRecord:
+        task = self.require_ref(ref)
+        push_flags = self._merge_push_flags_for_task(task, "pr")
         self._run(
             task.uuid,
             "modify",
             f"agentq_pr_url:{url}",
             f"agentq_push_flags:{push_flags}",
         )
-        return self.require(uid)
+        return self._reload_task(task)
 
-    def set_done(self, uid: str) -> TaskRecord:
-        task = self.require(uid)
-        push_flags = merge_push_flags(task.raw.get("agentq_push_flags"), "done")
+    def set_done(self, ref: str) -> TaskRecord:
+        task = self.require_ref(ref)
+        push_flags = self._merge_push_flags_for_task(task, "done")
         self._run(
             task.uuid,
             "modify",
@@ -178,7 +199,7 @@ class TaskwarriorStore:
             f"agentq_push_flags:{push_flags}",
         )
         self._run(task.uuid, "done")
-        return self.require(uid)
+        return self._reload_task(task)
 
     def complete_upstream_closed(self, uid: str) -> TaskRecord:
         task = self.require(uid)
@@ -212,6 +233,7 @@ class TaskwarriorStore:
 
     def promote_draft(self, ref: str, item: RemoteItem) -> TaskRecord:
         task = self.require_ref(ref)
+        push_flags = self._publish_push_flags(task)
         args = [
             task.uuid,
             "modify",
@@ -224,6 +246,7 @@ class TaskwarriorStore:
             f"agentq_remote_updated:{format_taskwarrior_datetime(item.updated_at)}",
             f"agentq_fingerprint:{item.fingerprint}",
             f"agentq_milestone:{item.milestone_name or ''}",
+            f"agentq_push_flags:{push_flags}",
         ]
         self._run(*args)
         updated = self.get_by_uid(item.uid)

@@ -60,8 +60,8 @@ class AgentQService:
                 result.completed += 1
         return result
 
-    def start(self, uid: str, agent_id: str) -> TaskRecord:
-        return self.store.set_started(uid, agent_id)
+    def start(self, ref: str, agent_id: str) -> TaskRecord:
+        return self.store.set_started(ref, agent_id)
 
     def publish(self, ref: str) -> TaskRecord:
         task = self.store.require_ref(ref)
@@ -75,14 +75,14 @@ class AgentQService:
         repo_root = Path(self.store.config.workdir or ".").resolve()
         return init_doc_file(task, repo_root=repo_root, force=force)
 
-    def block(self, uid: str, reason: str) -> TaskRecord:
-        return self.store.set_blocked(uid, reason)
+    def block(self, ref: str, reason: str) -> TaskRecord:
+        return self.store.set_blocked(ref, reason)
 
-    def pr(self, uid: str, url: str) -> TaskRecord:
-        return self.store.set_pr(uid, url)
+    def pr(self, ref: str, url: str) -> TaskRecord:
+        return self.store.set_pr(ref, url)
 
-    def done(self, uid: str) -> TaskRecord:
-        return self.store.set_done(uid)
+    def done(self, ref: str) -> TaskRecord:
+        return self.store.set_done(ref)
 
     def sync_push(self) -> PushResult:
         result = PushResult()
