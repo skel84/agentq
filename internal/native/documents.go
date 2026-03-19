@@ -2,6 +2,8 @@ package native
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -127,9 +129,75 @@ func RenderPlanDoc(doc PlanDoc) string {
 	return strings.Join(lines, "\n")
 }
 
+func WriteTaskDoc(task Task, repoRoot string, force bool) (string, error) {
+	target, err := resolveDocPath(repoRoot, task.DocPath)
+	if err != nil {
+		return "", err
+	}
+	if err := writeDoc(target, RenderTaskDoc(TaskDoc{
+		Title:       task.Title,
+		Ref:         task.Ref,
+		Status:      task.Status,
+		ExecState:   task.ExecState,
+		Provider:    task.Provider,
+		RemoteKey:   task.RemoteKey,
+		PlanRef:     task.PlanRef,
+		PlanDocPath: task.PlanDocPath,
+	}), force); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func WritePlanDoc(plan Plan, repoRoot string, force bool) (string, error) {
+	target, err := resolveDocPath(repoRoot, plan.DocPath)
+	if err != nil {
+		return "", err
+	}
+	if err := writeDoc(target, RenderPlanDoc(PlanDoc{
+		Title:  plan.Title,
+		Ref:    plan.Ref,
+		Status: plan.Status,
+	}), force); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
 func emptyOrUnknown(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return "unknown"
 	}
 	return value
+}
+
+func resolveDocPath(repoRoot, docPath string) (string, error) {
+	if filepath.IsAbs(docPath) {
+		return "", fmt.Errorf("doc path must be relative to the repo root")
+	}
+	root, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Clean(filepath.Join(root, docPath))
+	relative, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(relative, "..") {
+		return "", fmt.Errorf("doc path must stay inside the repo root")
+	}
+	return target, nil
+}
+
+func writeDoc(target, body string, force bool) error {
+	if !force {
+		if _, err := os.Stat(target); err == nil {
+			return fmt.Errorf("doc already exists: %s", target)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(target, []byte(body), 0o644)
 }

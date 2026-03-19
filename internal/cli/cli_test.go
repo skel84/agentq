@@ -103,6 +103,22 @@ func TestParseCommandAllowsRefBeforeFlags(t *testing.T) {
 	if command.Name != "native init" {
 		t.Fatalf("unexpected command: %#v", command)
 	}
+
+	command, err = parseCommand("native", []string{"plan", "add", "native-backend-v2", "--title", "Native Backend V2"})
+	if err != nil {
+		t.Fatalf("parse native plan add: %v", err)
+	}
+	if command.Name != "native plan add" || command.Ref != "native-backend-v2" || command.Title != "Native Backend V2" {
+		t.Fatalf("unexpected command: %#v", command)
+	}
+
+	command, err = parseCommand("native", []string{"task", "add", "T-001", "--title", "Define task doc format", "--plan", "native-backend-v2"})
+	if err != nil {
+		t.Fatalf("parse native task add: %v", err)
+	}
+	if command.Name != "native task add" || command.Ref != "T-001" || command.PlanRef != "native-backend-v2" {
+		t.Fatalf("unexpected command: %#v", command)
+	}
 }
 
 func TestRunnerListUsesTaskwarriorStore(t *testing.T) {
@@ -153,5 +169,37 @@ func TestRunnerNativeInitCreatesStore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), ".agentq", "state.db")); err != nil {
 		t.Fatalf("expected native db: %v", err)
+	}
+}
+
+func TestRunnerNativePlanTaskAndDocFlow(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	configPath := writeConfig(t, writeFakeTaskCommand(t))
+
+	for _, args := range [][]string{
+		{"--config", configPath, "native", "init"},
+		{"--config", configPath, "native", "plan", "add", "native-backend-v2", "--title", "Native Backend V2"},
+		{"--config", configPath, "native", "task", "add", "T-001", "--title", "Define task doc format", "--plan", "native-backend-v2"},
+		{"--config", configPath, "native", "doc", "init", "plan", "native-backend-v2"},
+		{"--config", configPath, "native", "doc", "init", "task", "T-001"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		code := runner.Run(args)
+		if code != 0 {
+			t.Fatalf("expected success for %v, got %d stderr=%q", args, code, stderr.String())
+		}
+	}
+
+	root := filepath.Dir(configPath)
+	for _, path := range []string{
+		filepath.Join(root, ".agentq", "state.db"),
+		filepath.Join(root, "docs", "plans", "native-backend-v2.md"),
+		filepath.Join(root, "docs", "tasks", "T-001-define-task-doc-format.md"),
+	} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("expected path %q: %v", path, err)
+		}
 	}
 }

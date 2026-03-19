@@ -1,6 +1,8 @@
 package native
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -86,5 +88,41 @@ func TestReplaceGeneratedSectionRejectsMalformedBlock(t *testing.T) {
 	_, err := ReplaceGeneratedSection(GeneratedStart("task-state")+"\nmissing end", "task-state", "value")
 	if err == nil {
 		t.Fatalf("expected malformed block error")
+	}
+}
+
+func TestWritePlanAndTaskDocs(t *testing.T) {
+	repoRoot := t.TempDir()
+
+	planPath, err := WritePlanDoc(Plan{
+		Title:   "Native Backend V2",
+		Ref:     "native-backend-v2",
+		Status:  "draft",
+		DocPath: "docs/plans/native-backend-v2.md",
+	}, repoRoot, false)
+	if err != nil {
+		t.Fatalf("WritePlanDoc: %v", err)
+	}
+	if _, err := os.Stat(planPath); err != nil {
+		t.Fatalf("expected plan doc: %v", err)
+	}
+
+	taskPath, err := WriteTaskDoc(Task{
+		Title:       "Define task doc format",
+		Ref:         "T-001",
+		Status:      "pending",
+		ExecState:   "queued",
+		PlanRef:     "native-backend-v2",
+		PlanDocPath: "docs/plans/native-backend-v2.md",
+		DocPath:     "docs/tasks/T-001-define-task-doc-format.md",
+	}, repoRoot, false)
+	if err != nil {
+		t.Fatalf("WriteTaskDoc: %v", err)
+	}
+	if _, err := os.Stat(taskPath); err != nil {
+		t.Fatalf("expected task doc: %v", err)
+	}
+	if filepath.Base(taskPath) != "T-001-define-task-doc-format.md" {
+		t.Fatalf("unexpected task doc path %q", taskPath)
 	}
 }

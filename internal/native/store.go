@@ -2,14 +2,19 @@ package native
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 const schemaVersion = "1"
+
+var ErrNotFound = errors.New("native record not found")
 
 type InitResult struct {
 	RepoRoot string
@@ -17,6 +22,53 @@ type InitResult struct {
 	DBPath   string
 	TasksDir string
 	PlansDir string
+}
+
+type Store struct {
+	Layout InitResult
+}
+
+type Plan struct {
+	ID        int64
+	Ref       string
+	Slug      string
+	Title     string
+	Status    string
+	Summary   string
+	DocPath   string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type Task struct {
+	ID          int64
+	Ref         string
+	Slug        string
+	Title       string
+	Status      string
+	ExecState   string
+	SourceMode  string
+	Provider    string
+	RemoteUID   string
+	RemoteKey   string
+	RemoteURL   string
+	PlanRef     string
+	PlanDocPath string
+	DocPath     string
+	Branch      string
+	PRURL       string
+	Assignee    string
+	Priority    sql.NullInt64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type TaskInput struct {
+	Ref       string
+	Title     string
+	Status    string
+	ExecState string
+	PlanRef   string
 }
 
 func Init(repoRoot string) (InitResult, error) {
@@ -68,6 +120,14 @@ func Init(repoRoot string) (InitResult, error) {
 	return result, nil
 }
 
+func Open(repoRoot string) (Store, error) {
+	layout, err := Init(repoRoot)
+	if err != nil {
+		return Store{}, err
+	}
+	return Store{Layout: layout}, nil
+}
+
 func SchemaVersion(dbPath string) (string, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -80,6 +140,253 @@ func SchemaVersion(dbPath string) (string, error) {
 		return "", fmt.Errorf("read schema version: %w", err)
 	}
 	return version, nil
+}
+
+func (s Store) openDB() (*sql.DB, error) {
+	db, err := sql.Open("sqlite", s.Layout.DBPath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func (s Store) AddPlan(ref, title, status string) (Plan, error) {
+	if strings.TrimSpace(ref) == "" {
+		return Plan{}, fmt.Errorf("plan ref must not be empty")
+	}
+	if strings.TrimSpace(title) == "" {
+		return Plan{}, fmt.Errorf("plan title must not be empty")
+	}
+	if strings.TrimSpace(status) == "" {
+		status = "draft"
+	}
+	slug := slugify(title)
+	now := time.Now().UTC()
+	docPath := filepath.ToSlash(filepath.Join("docs", "plans", slug+".md"))
+
+	db, err := s.openDB()
+	if err != nil {
+		return Plan{}, err
+	}
+	defer db.Close()
+
+	_, err = db.Exec(
+		`INSERT INTO plans(ref, slug, title, status, summary, doc_path, created_at, updated_at)
+		 VALUES(?, ?, ?, ?, '', ?, ?, ?)`,
+		ref,
+		slug,
+		title,
+		status,
+		docPath,
+		now.Format(time.RFC3339),
+		now.Format(time.RFC3339),
+	)
+	if err != nil {
+		return Plan{}, err
+	}
+	return s.GetPlan(ref)
+}
+
+func (s Store) GetPlan(ref string) (Plan, error) {
+	db, err := s.openDB()
+	if err != nil {
+		return Plan{}, err
+	}
+	defer db.Close()
+
+	var plan Plan
+	var createdAt string
+	var updatedAt string
+	err = db.QueryRow(
+		`SELECT id, ref, slug, title, status, summary, doc_path, created_at, updated_at
+		   FROM plans
+		  WHERE ref = ?`,
+		ref,
+	).Scan(
+		&plan.ID,
+		&plan.Ref,
+		&plan.Slug,
+		&plan.Title,
+		&plan.Status,
+		&plan.Summary,
+		&plan.DocPath,
+		&createdAt,
+		&updatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Plan{}, ErrNotFound
+		}
+		return Plan{}, err
+	}
+	plan.CreatedAt, err = time.Parse(time.RFC3339, createdAt)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan.UpdatedAt, err = time.Parse(time.RFC3339, updatedAt)
+	if err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+func (s Store) AddTask(input TaskInput) (Task, error) {
+	if strings.TrimSpace(input.Ref) == "" {
+		return Task{}, fmt.Errorf("task ref must not be empty")
+	}
+	if strings.TrimSpace(input.Title) == "" {
+		return Task{}, fmt.Errorf("task title must not be empty")
+	}
+	if strings.TrimSpace(input.Status) == "" {
+		input.Status = "pending"
+	}
+	if strings.TrimSpace(input.ExecState) == "" {
+		input.ExecState = "queued"
+	}
+
+	var planID any = nil
+	if strings.TrimSpace(input.PlanRef) != "" {
+		plan, err := s.GetPlan(input.PlanRef)
+		if err != nil {
+			return Task{}, err
+		}
+		planID = plan.ID
+	}
+
+	slug := slugify(input.Title)
+	now := time.Now().UTC()
+	docPath := filepath.ToSlash(filepath.Join("docs", "tasks", input.Ref+"-"+slug+".md"))
+
+	db, err := s.openDB()
+	if err != nil {
+		return Task{}, err
+	}
+	defer db.Close()
+
+	_, err = db.Exec(
+		`INSERT INTO tasks(
+			ref, slug, title, status, exec_state, source_mode, provider, remote_uid, remote_key, remote_url,
+			plan_id, doc_path, branch, pr_url, assignee, priority, created_at, updated_at
+		  ) VALUES(?, ?, ?, ?, ?, 'local', '', '', '', '', ?, ?, '', '', '', NULL, ?, ?)`,
+		input.Ref,
+		slug,
+		input.Title,
+		input.Status,
+		input.ExecState,
+		planID,
+		docPath,
+		now.Format(time.RFC3339),
+		now.Format(time.RFC3339),
+	)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.GetTask(input.Ref)
+}
+
+func (s Store) GetTask(ref string) (Task, error) {
+	db, err := s.openDB()
+	if err != nil {
+		return Task{}, err
+	}
+	defer db.Close()
+
+	var task Task
+	var createdAt string
+	var updatedAt string
+	err = db.QueryRow(
+		`SELECT
+		    tasks.id,
+		    tasks.ref,
+		    tasks.slug,
+		    tasks.title,
+		    tasks.status,
+		    tasks.exec_state,
+		    tasks.source_mode,
+		    tasks.provider,
+		    tasks.remote_uid,
+		    tasks.remote_key,
+		    tasks.remote_url,
+		    COALESCE(plans.ref, ''),
+		    COALESCE(plans.doc_path, ''),
+		    tasks.doc_path,
+		    tasks.branch,
+		    tasks.pr_url,
+		    tasks.assignee,
+		    tasks.priority,
+		    tasks.created_at,
+		    tasks.updated_at
+		  FROM tasks
+		  LEFT JOIN plans ON plans.id = tasks.plan_id
+		  WHERE tasks.ref = ?`,
+		ref,
+	).Scan(
+		&task.ID,
+		&task.Ref,
+		&task.Slug,
+		&task.Title,
+		&task.Status,
+		&task.ExecState,
+		&task.SourceMode,
+		&task.Provider,
+		&task.RemoteUID,
+		&task.RemoteKey,
+		&task.RemoteURL,
+		&task.PlanRef,
+		&task.PlanDocPath,
+		&task.DocPath,
+		&task.Branch,
+		&task.PRURL,
+		&task.Assignee,
+		&task.Priority,
+		&createdAt,
+		&updatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Task{}, ErrNotFound
+		}
+		return Task{}, err
+	}
+	task.CreatedAt, err = time.Parse(time.RFC3339, createdAt)
+	if err != nil {
+		return Task{}, err
+	}
+	task.UpdatedAt, err = time.Parse(time.RFC3339, updatedAt)
+	if err != nil {
+		return Task{}, err
+	}
+	return task, nil
+}
+
+func slugify(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	var builder strings.Builder
+	lastWasDash := false
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z':
+			builder.WriteRune(r)
+			lastWasDash = false
+		case r >= '0' && r <= '9':
+			builder.WriteRune(r)
+			lastWasDash = false
+		default:
+			if !lastWasDash && builder.Len() > 0 {
+				builder.WriteRune('-')
+				lastWasDash = true
+			}
+		}
+	}
+	slug := strings.Trim(builder.String(), "-")
+	if slug == "" {
+		return "item"
+	}
+	return slug
 }
 
 const schemaSQL = `

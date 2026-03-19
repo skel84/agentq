@@ -30,6 +30,11 @@ type Command struct {
 	Output           string
 	IncludeCompleted bool
 	Force            bool
+	Target           string
+	Title            string
+	Status           string
+	ExecState        string
+	PlanRef          string
 }
 
 type usageError struct {
@@ -121,8 +126,6 @@ func (r Runner) Run(args []string) int {
 }
 
 func (r Runner) execute(cfg *config.AppConfig, command Command) error {
-	store := taskwarrior.NewStore(cfg.Taskwarrior)
-
 	switch command.Name {
 	case "native init":
 		result, err := native.Init(cfg.Taskwarrior.Workdir)
@@ -131,6 +134,70 @@ func (r Runner) execute(cfg *config.AppConfig, command Command) error {
 		}
 		_, err = fmt.Fprintf(r.Stdout, "Initialized native store at %s\n", result.DBPath)
 		return err
+	case "native plan add":
+		nativeStore, err := native.Open(cfg.Taskwarrior.Workdir)
+		if err != nil {
+			return err
+		}
+		plan, err := nativeStore.AddPlan(command.Ref, command.Title, command.Status)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Added native plan %s (%s)\n", plan.Ref, plan.DocPath)
+		return err
+	case "native task add":
+		nativeStore, err := native.Open(cfg.Taskwarrior.Workdir)
+		if err != nil {
+			return err
+		}
+		task, err := nativeStore.AddTask(native.TaskInput{
+			Ref:       command.Ref,
+			Title:     command.Title,
+			Status:    command.Status,
+			ExecState: command.ExecState,
+			PlanRef:   command.PlanRef,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Added native task %s (%s)\n", task.Ref, task.DocPath)
+		return err
+	case "native doc init":
+		nativeStore, err := native.Open(cfg.Taskwarrior.Workdir)
+		if err != nil {
+			return err
+		}
+		switch command.Target {
+		case "plan":
+			plan, err := nativeStore.GetPlan(command.Ref)
+			if err != nil {
+				return err
+			}
+			path, err := native.WritePlanDoc(plan, nativeStore.Layout.RepoRoot, command.Force)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(r.Stdout, "Initialized %s\n", path)
+			return err
+		case "task":
+			task, err := nativeStore.GetTask(command.Ref)
+			if err != nil {
+				return err
+			}
+			path, err := native.WriteTaskDoc(task, nativeStore.Layout.RepoRoot, command.Force)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(r.Stdout, "Initialized %s\n", path)
+			return err
+		default:
+			return fmt.Errorf("unsupported native doc target %q", command.Target)
+		}
+	}
+
+	store := taskwarrior.NewStore(cfg.Taskwarrior)
+
+	switch command.Name {
 	case "list":
 		return printRows(r.Stdout, store)
 	case "graph tasks":
@@ -626,14 +693,142 @@ func parseSyncCommand(args []string) (Command, error) {
 }
 
 func parseNativeCommand(args []string) (Command, error) {
-	usage := "usage: agentq native init\n"
+	usage := `usage:
+  agentq native init
+  agentq native plan add <ref> --title <title> [--status <status>]
+  agentq native task add <ref> --title <title> [--plan <plan-ref>] [--status <status>] [--exec-state <state>]
+  agentq native doc init {plan|task} <ref> [--force]
+`
 	if len(args) == 1 && args[0] == "--help" {
 		return Command{Name: "native init", Usage: usage, HelpOnly: true}, nil
 	}
-	if len(args) != 1 || args[0] != "init" {
+	if len(args) == 1 && args[0] == "init" {
+		return Command{Name: "native init", Usage: usage}, nil
+	}
+	if len(args) >= 2 && args[0] == "plan" && args[1] == "add" {
+		return parseNativePlanAdd(usage, args[2:])
+	}
+	if len(args) >= 2 && args[0] == "task" && args[1] == "add" {
+		return parseNativeTaskAdd(usage, args[2:])
+	}
+	if len(args) >= 2 && args[0] == "doc" && args[1] == "init" {
+		return parseNativeDocInit(usage, args[2:])
+	}
+	return Command{}, &usageError{Usage: usage}
+}
+
+func parseNativePlanAdd(usage string, args []string) (Command, error) {
+	command := Command{Name: "native plan add", Usage: usage, Status: "draft"}
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--title":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Title = args[index]
+		case strings.HasPrefix(argument, "--title="):
+			command.Title = strings.TrimPrefix(argument, "--title=")
+		case argument == "--status":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Status = args[index]
+		case strings.HasPrefix(argument, "--status="):
+			command.Status = strings.TrimPrefix(argument, "--status=")
+		case strings.HasPrefix(argument, "-"):
+			return Command{}, &usageError{Usage: usage}
+		default:
+			if command.Ref != "" {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Ref = argument
+		}
+	}
+	if command.Ref == "" || strings.TrimSpace(command.Title) == "" {
 		return Command{}, &usageError{Usage: usage}
 	}
-	return Command{Name: "native init", Usage: usage}, nil
+	return command, nil
+}
+
+func parseNativeTaskAdd(usage string, args []string) (Command, error) {
+	command := Command{Name: "native task add", Usage: usage, Status: "pending", ExecState: "queued"}
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--title":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Title = args[index]
+		case strings.HasPrefix(argument, "--title="):
+			command.Title = strings.TrimPrefix(argument, "--title=")
+		case argument == "--plan":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.PlanRef = args[index]
+		case strings.HasPrefix(argument, "--plan="):
+			command.PlanRef = strings.TrimPrefix(argument, "--plan=")
+		case argument == "--status":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Status = args[index]
+		case strings.HasPrefix(argument, "--status="):
+			command.Status = strings.TrimPrefix(argument, "--status=")
+		case argument == "--exec-state":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.ExecState = args[index]
+		case strings.HasPrefix(argument, "--exec-state="):
+			command.ExecState = strings.TrimPrefix(argument, "--exec-state=")
+		case strings.HasPrefix(argument, "-"):
+			return Command{}, &usageError{Usage: usage}
+		default:
+			if command.Ref != "" {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Ref = argument
+		}
+	}
+	if command.Ref == "" || strings.TrimSpace(command.Title) == "" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return command, nil
+}
+
+func parseNativeDocInit(usage string, args []string) (Command, error) {
+	command := Command{Name: "native doc init", Usage: usage}
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--force":
+			command.Force = true
+		case strings.HasPrefix(argument, "-"):
+			return Command{}, &usageError{Usage: usage}
+		default:
+			if command.Target == "" {
+				command.Target = argument
+				continue
+			}
+			if command.Ref != "" {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Ref = argument
+		}
+	}
+	if (command.Target != "plan" && command.Target != "task") || command.Ref == "" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return command, nil
 }
 
 func rootUsage() string {
@@ -652,5 +847,8 @@ commands:
   sync pull
   sync push
   native init
+  native plan add
+  native task add
+  native doc init
 `
 }

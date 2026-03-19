@@ -78,3 +78,36 @@ func TestInitIsIdempotent(t *testing.T) {
 		t.Fatalf("expected same db path, got %q and %q", first.DBPath, second.DBPath)
 	}
 }
+
+func TestAddPlanAndTask(t *testing.T) {
+	repoRoot := t.TempDir()
+	store, err := Open(repoRoot)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	plan, err := store.AddPlan("native-backend-v2", "Native Backend V2", "draft")
+	if err != nil {
+		t.Fatalf("AddPlan: %v", err)
+	}
+	if plan.DocPath != "docs/plans/native-backend-v2.md" {
+		t.Fatalf("unexpected plan doc path %q", plan.DocPath)
+	}
+
+	task, err := store.AddTask(TaskInput{
+		Ref:       "T-001",
+		Title:     "Define task doc format",
+		PlanRef:   plan.Ref,
+		Status:    "pending",
+		ExecState: "queued",
+	})
+	if err != nil {
+		t.Fatalf("AddTask: %v", err)
+	}
+	if task.DocPath != "docs/tasks/T-001-define-task-doc-format.md" {
+		t.Fatalf("unexpected task doc path %q", task.DocPath)
+	}
+	if task.PlanRef != plan.Ref {
+		t.Fatalf("expected task to link to %q, got %q", plan.Ref, task.PlanRef)
+	}
+}
