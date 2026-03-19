@@ -95,6 +95,14 @@ func TestParseCommandAllowsRefBeforeFlags(t *testing.T) {
 	if command.Ref != "1" || !command.Force {
 		t.Fatalf("unexpected command: %#v", command)
 	}
+
+	command, err = parseCommand("native", []string{"init"})
+	if err != nil {
+		t.Fatalf("parse native init: %v", err)
+	}
+	if command.Name != "native init" {
+		t.Fatalf("unexpected command: %#v", command)
+	}
 }
 
 func TestRunnerListUsesTaskwarriorStore(t *testing.T) {
@@ -127,5 +135,23 @@ func TestRunnerReportsUnimplementedRemoteCommands(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "remote provider support that is not implemented yet") {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestRunnerNativeInitCreatesStore(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	configPath := writeConfig(t, writeFakeTaskCommand(t))
+
+	code := runner.Run([]string{"--config", configPath, "native", "init"})
+
+	if code != 0 {
+		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Initialized native store at") {
+		t.Fatalf("unexpected stdout: %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), ".agentq", "state.db")); err != nil {
+		t.Fatalf("expected native db: %v", err)
 	}
 }

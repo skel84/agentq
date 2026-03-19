@@ -26,6 +26,14 @@ For the Go rewrite:
 go run ./cmd/agentq --config agentq.github.toml list
 ```
 
+To scaffold the native backend layout without changing the live Taskwarrior workflow:
+
+```bash
+go run ./cmd/agentq --config agentq.github.toml native init
+```
+
+That creates a repo-local `.agentq/state.db` plus supporting directories. The current planning workflow still uses Taskwarrior as the live backend.
+
 Shell aliases are not used by subprocesses. Point `[taskwarrior].command` at the real Taskwarrior binary.
 
 For Linear, set `LINEAR_API_KEY` in your environment and switch `[planner].provider` to `linear`.
@@ -84,6 +92,7 @@ Current Go parity:
 
 - local planning commands: `list`, `graph tasks`, `doc init`, `start`, `block`, `pr`, `done`, `doctor`
 - GitHub remote commands: `publish`, `sync pull`, `sync push`
+- native bootstrap: `native init`
 - Linear remote commands are not implemented yet in Go
 
 ## Verification Note

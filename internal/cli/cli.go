@@ -10,6 +10,7 @@ import (
 	"github.com/skel84/agentq/internal/config"
 	"github.com/skel84/agentq/internal/documents"
 	ghplanner "github.com/skel84/agentq/internal/github"
+	"github.com/skel84/agentq/internal/native"
 	"github.com/skel84/agentq/internal/planner"
 	"github.com/skel84/agentq/internal/taskgraph"
 	"github.com/skel84/agentq/internal/taskwarrior"
@@ -123,6 +124,13 @@ func (r Runner) execute(cfg *config.AppConfig, command Command) error {
 	store := taskwarrior.NewStore(cfg.Taskwarrior)
 
 	switch command.Name {
+	case "native init":
+		result, err := native.Init(cfg.Taskwarrior.Workdir)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Initialized native store at %s\n", result.DBPath)
+		return err
 	case "list":
 		return printRows(r.Stdout, store)
 	case "graph tasks":
@@ -482,6 +490,8 @@ func parseCommand(name string, args []string) (Command, error) {
 		return parseDocCommand(args)
 	case "sync":
 		return parseSyncCommand(args)
+	case "native":
+		return parseNativeCommand(args)
 	default:
 		return Command{}, fmt.Errorf("unsupported command %q", name)
 	}
@@ -615,8 +625,19 @@ func parseSyncCommand(args []string) (Command, error) {
 	return Command{Name: "sync " + args[0], Usage: usage}, nil
 }
 
+func parseNativeCommand(args []string) (Command, error) {
+	usage := "usage: agentq native init\n"
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: "native init", Usage: usage, HelpOnly: true}, nil
+	}
+	if len(args) != 1 || args[0] != "init" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return Command{Name: "native init", Usage: usage}, nil
+}
+
 func rootUsage() string {
-	return `usage: agentq [--config <path>] {list,graph,doc,publish,start,block,pr,done,doctor,sync} ...
+	return `usage: agentq [--config <path>] {list,graph,doc,publish,start,block,pr,done,doctor,sync,native} ...
 
 commands:
   list
@@ -630,5 +651,6 @@ commands:
   doctor
   sync pull
   sync push
+  native init
 `
 }
