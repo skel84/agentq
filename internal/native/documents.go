@@ -1,9 +1,11 @@
 package native
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -149,6 +151,42 @@ func WriteTaskDoc(task Task, repoRoot string, force bool) (string, error) {
 	return target, nil
 }
 
+func SyncTaskDoc(task Task, snapshot GitSnapshot, repoRoot string) (string, error) {
+	target, err := resolveDocPath(repoRoot, task.DocPath)
+	if err != nil {
+		return "", err
+	}
+
+	body := RenderTaskDoc(TaskDoc{
+		Title:       task.Title,
+		Ref:         task.Ref,
+		Status:      task.Status,
+		ExecState:   task.ExecState,
+		Provider:    task.Provider,
+		RemoteKey:   task.RemoteKey,
+		PlanRef:     task.PlanRef,
+		PlanDocPath: task.PlanDocPath,
+	})
+	if existing, err := os.ReadFile(target); err == nil {
+		body = string(existing)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+
+	body, err = ReplaceGeneratedSection(body, "task-state", renderTaskStateBlock(task))
+	if err != nil {
+		return "", err
+	}
+	body, err = ReplaceGeneratedSection(body, "git-snapshot", renderGitSnapshotBlock(snapshot))
+	if err != nil {
+		return "", err
+	}
+	if err := writeDoc(target, body, true); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
 func WritePlanDoc(plan Plan, repoRoot string, force bool) (string, error) {
 	target, err := resolveDocPath(repoRoot, plan.DocPath)
 	if err != nil {
@@ -169,6 +207,55 @@ func emptyOrUnknown(value string) string {
 		return "unknown"
 	}
 	return value
+}
+
+func renderTaskStateBlock(task Task) string {
+	lines := []string{
+		fmt.Sprintf("- Status: `%s`", emptyOrUnknown(task.Status)),
+		fmt.Sprintf("- Exec state: `%s`", emptyOrUnknown(task.ExecState)),
+		fmt.Sprintf("- Source mode: `%s`", emptyOrUnknown(task.SourceMode)),
+	}
+	if task.PlanRef != "" {
+		lines = append(lines, fmt.Sprintf("- Plan ref: `%s`", task.PlanRef))
+	}
+	if task.PlanDocPath != "" {
+		lines = append(lines, fmt.Sprintf("- Plan doc: `%s`", task.PlanDocPath))
+	}
+	if task.Provider != "" {
+		lines = append(lines, fmt.Sprintf("- Provider: `%s`", task.Provider))
+	}
+	if task.RemoteKey != "" {
+		lines = append(lines, fmt.Sprintf("- Remote key: `%s`", task.RemoteKey))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderGitSnapshotBlock(snapshot GitSnapshot) string {
+	lines := []string{
+		fmt.Sprintf("- Branch: `%s`", emptyOrUnknown(snapshot.Branch)),
+		fmt.Sprintf("- Base branch: `%s`", emptyOrUnknown(snapshot.BaseBranch)),
+		fmt.Sprintf("- Head commit: `%s`", emptyOrUnknown(snapshot.HeadCommit)),
+		fmt.Sprintf("- Commit count: `%d`", snapshot.CommitCount),
+		fmt.Sprintf("- Commit range: `%s`", emptyOrUnknown(snapshot.CommitRange)),
+		fmt.Sprintf("- Working tree dirty: `%t`", snapshot.WorkingTreeDirty),
+	}
+	if len(snapshot.ChangedFiles) == 0 {
+		lines = append(lines, "- Changed files: `0`")
+		return strings.Join(lines, "\n")
+	}
+	lines = append(lines, "- Changed files:")
+	files := append([]string(nil), snapshot.ChangedFiles...)
+	slices.Sort(files)
+	for _, file := range files {
+		lines = append(lines, fmt.Sprintf("  - `%s`", file))
+	}
+	if len(snapshot.CommitSHAs) > 0 {
+		lines = append(lines, "- Commits:")
+		for _, sha := range snapshot.CommitSHAs {
+			lines = append(lines, fmt.Sprintf("  - `%s`", sha))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func resolveDocPath(repoRoot, docPath string) (string, error) {

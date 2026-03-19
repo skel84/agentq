@@ -35,6 +35,8 @@ type Command struct {
 	Status           string
 	ExecState        string
 	PlanRef          string
+	Branch           string
+	BaseBranch       string
 }
 
 type usageError struct {
@@ -193,6 +195,32 @@ func (r Runner) execute(cfg *config.AppConfig, command Command) error {
 		default:
 			return fmt.Errorf("unsupported native doc target %q", command.Target)
 		}
+	case "native git capture":
+		nativeStore, err := native.Open(cfg.Taskwarrior.Workdir)
+		if err != nil {
+			return err
+		}
+		snapshot, err := native.CaptureGitState(nativeStore.Layout.RepoRoot, native.GitCaptureOptions{
+			Branch: command.Branch,
+			Base:   command.BaseBranch,
+		})
+		if err != nil {
+			return err
+		}
+		snapshot, err = nativeStore.SaveGitSnapshot(command.Ref, snapshot)
+		if err != nil {
+			return err
+		}
+		task, err := nativeStore.GetTask(command.Ref)
+		if err != nil {
+			return err
+		}
+		path, err := native.SyncTaskDoc(task, snapshot, nativeStore.Layout.RepoRoot)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Captured git metadata for %s and synced %s\n", task.Ref, path)
+		return err
 	}
 
 	store := taskwarrior.NewStore(cfg.Taskwarrior)
@@ -698,6 +726,7 @@ func parseNativeCommand(args []string) (Command, error) {
   agentq native plan add <ref> --title <title> [--status <status>]
   agentq native task add <ref> --title <title> [--plan <plan-ref>] [--status <status>] [--exec-state <state>]
   agentq native doc init {plan|task} <ref> [--force]
+  agentq native git capture <ref> [--branch <branch>] [--base <branch>]
 `
 	if len(args) == 1 && args[0] == "--help" {
 		return Command{Name: "native init", Usage: usage, HelpOnly: true}, nil
@@ -713,6 +742,9 @@ func parseNativeCommand(args []string) (Command, error) {
 	}
 	if len(args) >= 2 && args[0] == "doc" && args[1] == "init" {
 		return parseNativeDocInit(usage, args[2:])
+	}
+	if len(args) >= 2 && args[0] == "git" && args[1] == "capture" {
+		return parseNativeGitCapture(usage, args[2:])
 	}
 	return Command{}, &usageError{Usage: usage}
 }
@@ -831,6 +863,42 @@ func parseNativeDocInit(usage string, args []string) (Command, error) {
 	return command, nil
 }
 
+func parseNativeGitCapture(usage string, args []string) (Command, error) {
+	command := Command{Name: "native git capture", Usage: usage, BaseBranch: "main"}
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--branch":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Branch = args[index]
+		case strings.HasPrefix(argument, "--branch="):
+			command.Branch = strings.TrimPrefix(argument, "--branch=")
+		case argument == "--base":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.BaseBranch = args[index]
+		case strings.HasPrefix(argument, "--base="):
+			command.BaseBranch = strings.TrimPrefix(argument, "--base=")
+		case strings.HasPrefix(argument, "-"):
+			return Command{}, &usageError{Usage: usage}
+		default:
+			if command.Ref != "" {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Ref = argument
+		}
+	}
+	if command.Ref == "" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return command, nil
+}
+
 func rootUsage() string {
 	return `usage: agentq [--config <path>] {list,graph,doc,publish,start,block,pr,done,doctor,sync,native} ...
 
@@ -850,5 +918,6 @@ commands:
   native plan add
   native task add
   native doc init
+  native git capture
 `
 }
