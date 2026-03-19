@@ -177,13 +177,16 @@ func TestRunnerListUsesTaskwarriorStore(t *testing.T) {
 		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
 	}
 	output := stdout.String()
-	for _, fragment := range []string{"ref", "provider", "draft", "Test draft task", "1"} {
+	for _, fragment := range []string{"ref", "exec_state", "status", "Test draft task", "1"} {
 		if !strings.Contains(output, fragment) {
 			t.Fatalf("expected %q in output %q", fragment, output)
 		}
 	}
 	if strings.Contains(output, "gh#1") {
 		t.Fatalf("expected local draft ref to stay unchanged, got %q", output)
+	}
+	if strings.Contains(output, "provider") || strings.Contains(output, "doc_path") {
+		t.Fatalf("expected compact list columns, got %q", output)
 	}
 }
 
@@ -203,6 +206,24 @@ func TestRunnerListCompactsGitHubTrackedRefs(t *testing.T) {
 	}
 	if strings.Contains(output, "github:skel84/gpu_control_plane#42") {
 		t.Fatalf("expected raw github ref to be hidden in list output %q", output)
+	}
+}
+
+func TestRunnerListWideShowsFullColumns(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	configPath := writeConfig(t, writeTrackedTaskCommand(t))
+
+	code := runner.Run([]string{"--config", configPath, "list", "--wide"})
+
+	if code != 0 {
+		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
+	}
+	output := stdout.String()
+	for _, fragment := range []string{"provider", "doc_path", "project", "gh#42"} {
+		if !strings.Contains(output, fragment) {
+			t.Fatalf("expected %q in output %q", fragment, output)
+		}
 	}
 }
 

@@ -21,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     list_parser = subparsers.add_parser("list", help="List local AgentQ tasks")
+    list_parser.add_argument("--wide", action="store_true")
     list_parser.set_defaults(handler=handle_list)
 
     graph_parser = subparsers.add_parser("graph", help="Render local AgentQ graphs")
@@ -130,23 +131,27 @@ def compact_display_ref(ref: str) -> str:
     return ref
 
 
-def print_rows(rows: list[dict[str, str]]) -> None:
+COMPACT_HEADERS = ["ref", "exec_state", "status", "description"]
+WIDE_HEADERS = [
+    "ref",
+    "provider",
+    "mode",
+    "status",
+    "exec_state",
+    "project",
+    "milestone",
+    "doc_status",
+    "doc_path",
+    "description",
+    "dirty",
+]
+
+
+def print_rows(rows: list[dict[str, str]], *, wide: bool = False) -> None:
     if not rows:
         print("No AgentQ tasks found.")
         return
-    headers = [
-        "ref",
-        "provider",
-        "mode",
-        "status",
-        "exec_state",
-        "project",
-        "milestone",
-        "doc_status",
-        "doc_path",
-        "description",
-        "dirty",
-    ]
+    headers = WIDE_HEADERS if wide else COMPACT_HEADERS
     display_rows: list[dict[str, str]] = []
     widths = {header: len(header) for header in headers}
     for row in rows:
@@ -167,7 +172,7 @@ def print_rows(rows: list[dict[str, str]]) -> None:
 
 
 def handle_list(args: argparse.Namespace, service: AgentQService) -> int:
-    print_rows(service.store.list_rows())
+    print_rows(service.store.list_rows(), wide=args.wide)
     return 0
 
 

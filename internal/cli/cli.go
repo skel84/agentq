@@ -44,6 +44,7 @@ type Command struct {
 	Repo             string
 	Team             string
 	TaskCommand      string
+	Wide             bool
 }
 
 type usageError struct {
@@ -308,7 +309,7 @@ func (r Runner) execute(cfg *config.AppConfig, command Command) error {
 
 	switch command.Name {
 	case "list":
-		return printRows(r.Stdout, store)
+		return printRows(r.Stdout, store, command.Wide)
 	case "graph tasks":
 		tasks, err := store.ListAgentQTasks()
 		if err != nil {
@@ -563,7 +564,7 @@ func slicesContains(values []string, target string) bool {
 	return false
 }
 
-func printRows(writer io.Writer, store taskwarrior.Store) error {
+func printRows(writer io.Writer, store taskwarrior.Store, wide bool) error {
 	rows, err := store.ListRows()
 	if err != nil {
 		return err
@@ -573,18 +574,9 @@ func printRows(writer io.Writer, store taskwarrior.Store) error {
 		return err
 	}
 
-	headers := []string{
-		"ref",
-		"provider",
-		"mode",
-		"status",
-		"exec_state",
-		"project",
-		"milestone",
-		"doc_status",
-		"doc_path",
-		"description",
-		"dirty",
+	headers := compactListHeaders
+	if wide {
+		headers = wideListHeaders
 	}
 	widths := map[string]int{}
 	for _, header := range headers {
@@ -636,6 +628,22 @@ func printRows(writer io.Writer, store taskwarrior.Store) error {
 	return nil
 }
 
+var compactListHeaders = []string{"ref", "exec_state", "status", "description"}
+
+var wideListHeaders = []string{
+	"ref",
+	"provider",
+	"mode",
+	"status",
+	"exec_state",
+	"project",
+	"milestone",
+	"doc_status",
+	"doc_path",
+	"description",
+	"dirty",
+}
+
 func compactDisplayRef(ref string) string {
 	if remainder, ok := strings.CutPrefix(ref, "github:"); ok {
 		if index := strings.LastIndex(remainder, "#"); index > 0 && index < len(remainder)-1 {
@@ -662,7 +670,7 @@ func parseCommand(name string, args []string) (Command, error) {
 	case "init":
 		return parseInitCommand(args)
 	case "list":
-		return parseLeafCommand("list", "usage: agentq list\n", args)
+		return parseListCommand(args)
 	case "publish":
 		return parseSingleRefCommand("publish", "usage: agentq publish <ref>\n", args)
 	case "start":
@@ -750,6 +758,23 @@ func parseLeafCommand(name, usage string, args []string) (Command, error) {
 		return Command{}, &usageError{Usage: usage}
 	}
 	return Command{Name: name, Usage: usage}, nil
+}
+
+func parseListCommand(args []string) (Command, error) {
+	usage := "usage: agentq list [--wide]\n"
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: "list", Usage: usage, HelpOnly: true}, nil
+	}
+	command := Command{Name: "list", Usage: usage}
+	for _, argument := range args {
+		switch argument {
+		case "--wide":
+			command.Wide = true
+		default:
+			return Command{}, &usageError{Usage: usage}
+		}
+	}
+	return command, nil
 }
 
 func parseSingleRefCommand(name, usage string, args []string) (Command, error) {
