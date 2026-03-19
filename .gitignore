@@ -7,3 +7,5 @@ __pycache__/
 .agentq-github-task/data/
 .agentq/
 data/
+bin/
+dist/

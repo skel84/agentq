@@ -2,8 +2,8 @@
 
 ## Metadata
 - Task ref: `7f810b55`
-- Status: `pending`
-- Exec state: `active`
+- Status: `completed`
+- Exec state: `done`
 - Provider: `github`
 - Planning doc: `docs/plans/add-go-parity-smoke-tests-and-packaging.md`
 
@@ -13,8 +13,8 @@
 
 ## Generated State
 <!-- agentq:generated:start section=task-state -->
-- Status: `pending`
-- Exec state: `active`
+- Status: `completed`
+- Exec state: `done`
 - Source mode: `taskwarrior-draft`
 - Planning doc: `docs/plans/add-go-parity-smoke-tests-and-packaging.md`
 - Provider: `github`

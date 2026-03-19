@@ -26,6 +26,15 @@ For the Go rewrite:
 go run ./cmd/agentq --config agentq.github.toml list
 ```
 
+To exercise the Go rewrite and build a portable binary:
+
+```bash
+make test
+make smoke
+make build
+make dist
+```
+
 To scaffold the native backend layout without changing the live Taskwarrior workflow:
 
 ```bash
@@ -105,8 +114,9 @@ Current Go parity:
 - GitHub remote commands: `publish`, `sync pull`, `sync push`
 - native bootstrap: `native init`
 - native shadow-state commands: `native plan add`, `native task add`, `native doc init`, `native git capture`, `native import taskwarrior`
+- packaging entrypoints: `make build`, `make dist`
 - Linear remote commands are not implemented yet in Go
 
 ## Verification Note
 
-The included tests use a fake local task store for unit coverage. In this workspace, live smoke tests use Homebrew's Taskwarrior binary at `/opt/homebrew/opt/task/bin/task`, because `task` itself is occupied by the Go task runner.
+The included tests use a fake local task store for unit coverage. The parity smoke test in `internal/parity` runs Python and Go against the same isolated Taskwarrior data directory and compares `list`, `graph tasks`, and `doc init`. In this workspace, live smoke tests use Homebrew's Taskwarrior binary at `/opt/homebrew/opt/task/bin/task`, because `task` itself is occupied by the Go task runner.

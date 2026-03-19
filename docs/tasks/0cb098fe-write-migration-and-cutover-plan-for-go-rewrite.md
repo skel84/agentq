@@ -3,7 +3,7 @@
 ## Metadata
 - Task ref: `0cb098fe`
 - Status: `pending`
-- Exec state: `queued`
+- Exec state: `active`
 - Provider: `github`
 - Planning doc: `docs/plans/write-migration-and-cutover-plan-for-go-rewrite.md`
 
@@ -14,7 +14,7 @@
 ## Generated State
 <!-- agentq:generated:start section=task-state -->
 - Status: `pending`
-- Exec state: `queued`
+- Exec state: `active`
 - Source mode: `taskwarrior-draft`
 - Planning doc: `docs/plans/write-migration-and-cutover-plan-for-go-rewrite.md`
 - Provider: `github`
