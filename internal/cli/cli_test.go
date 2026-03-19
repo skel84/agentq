@@ -65,6 +65,27 @@ exit 1
 	return path
 }
 
+func writeTrackedTaskCommand(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tracked-task.sh")
+	body := `#!/bin/sh
+if [ "$1" = "status.any:" ] && [ "$2" = "+agentq" ] && [ "$3" = "export" ]; then
+  cat <<'JSON'
+[{"id":1,"uuid":"uuid-1","description":"Tracked task","status":"pending","project":"gpu_control_plane","agentq_provider":"github","agentq_mode":"tracked","agentq_exec_state":"active","agentq_uid":"github:skel84/gpu_control_plane#42","agentq_doc_status":"ready","agentq_doc_path":"docs/plans/tracked-task.md"}]
+JSON
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatalf("write tracked task command: %v", err)
+	}
+	return path
+}
+
 func TestRunnerRootHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	runner := Runner{Stdout: &stdout, Stderr: &stderr}
@@ -156,10 +177,32 @@ func TestRunnerListUsesTaskwarriorStore(t *testing.T) {
 		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
 	}
 	output := stdout.String()
-	for _, fragment := range []string{"ref", "provider", "draft", "Test draft task"} {
+	for _, fragment := range []string{"ref", "provider", "draft", "Test draft task", "1"} {
 		if !strings.Contains(output, fragment) {
 			t.Fatalf("expected %q in output %q", fragment, output)
 		}
+	}
+	if strings.Contains(output, "gh#1") {
+		t.Fatalf("expected local draft ref to stay unchanged, got %q", output)
+	}
+}
+
+func TestRunnerListCompactsGitHubTrackedRefs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	configPath := writeConfig(t, writeTrackedTaskCommand(t))
+
+	code := runner.Run([]string{"--config", configPath, "list"})
+
+	if code != 0 {
+		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
+	}
+	output := stdout.String()
+	if !strings.Contains(output, "gh#42") {
+		t.Fatalf("expected compact github ref in output %q", output)
+	}
+	if strings.Contains(output, "github:skel84/gpu_control_plane#42") {
+		t.Fatalf("expected raw github ref to be hidden in list output %q", output)
 	}
 }
 

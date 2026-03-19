@@ -594,7 +594,7 @@ func printRows(writer io.Writer, store taskwarrior.Store) error {
 	values := make([]map[string]string, 0, len(rows))
 	for _, row := range rows {
 		record := map[string]string{
-			"ref":         row.Ref,
+			"ref":         compactDisplayRef(row.Ref),
 			"provider":    row.Provider,
 			"mode":        row.Mode,
 			"status":      row.Status,
@@ -634,6 +634,19 @@ func printRows(writer io.Writer, store taskwarrior.Store) error {
 		}
 	}
 	return nil
+}
+
+func compactDisplayRef(ref string) string {
+	if remainder, ok := strings.CutPrefix(ref, "github:"); ok {
+		if index := strings.LastIndex(remainder, "#"); index > 0 && index < len(remainder)-1 {
+			return "gh#" + remainder[index+1:]
+		}
+		return ref
+	}
+	if identifier, ok := strings.CutPrefix(ref, "linear:"); ok && strings.TrimSpace(identifier) != "" {
+		return "lin#" + identifier
+	}
+	return ref
 }
 
 func joinRow(headers []string, widths map[string]int) string {

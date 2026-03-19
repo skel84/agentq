@@ -117,6 +117,19 @@ def create_service(config_path: str | Path) -> AgentQService:
     )
 
 
+def compact_display_ref(ref: str) -> str:
+    if ref.startswith("github:"):
+        prefix, separator, suffix = ref.rpartition("#")
+        if prefix and separator and suffix:
+            return f"gh#{suffix}"
+        return ref
+    if ref.startswith("linear:"):
+        identifier = ref.removeprefix("linear:").strip()
+        if identifier:
+            return f"lin#{identifier}"
+    return ref
+
+
 def print_rows(rows: list[dict[str, str]]) -> None:
     if not rows:
         print("No AgentQ tasks found.")
@@ -134,14 +147,18 @@ def print_rows(rows: list[dict[str, str]]) -> None:
         "description",
         "dirty",
     ]
+    display_rows: list[dict[str, str]] = []
     widths = {header: len(header) for header in headers}
     for row in rows:
+        display_row = dict(row)
+        display_row["ref"] = compact_display_ref(str(display_row.get("ref", "")))
+        display_rows.append(display_row)
         for header in headers:
-            widths[header] = max(widths[header], len(str(row.get(header, ""))))
+            widths[header] = max(widths[header], len(str(display_row.get(header, ""))))
     line = "  ".join(header.ljust(widths[header]) for header in headers)
     print(line)
     print("  ".join("-" * widths[header] for header in headers))
-    for row in rows:
+    for row in display_rows:
         print(
             "  ".join(
                 str(row.get(header, "")).ljust(widths[header]) for header in headers
