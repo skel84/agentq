@@ -127,6 +127,14 @@ func TestParseCommandAllowsRefBeforeFlags(t *testing.T) {
 	if command.Name != "native git capture" || command.Ref != "T-001" || command.Branch != "feature/native" || command.BaseBranch != "main" {
 		t.Fatalf("unexpected command: %#v", command)
 	}
+
+	command, err = parseCommand("native", []string{"import", "taskwarrior"})
+	if err != nil {
+		t.Fatalf("parse native import taskwarrior: %v", err)
+	}
+	if command.Name != "native import taskwarrior" {
+		t.Fatalf("unexpected command: %#v", command)
+	}
 }
 
 func TestRunnerListUsesTaskwarriorStore(t *testing.T) {

@@ -10,14 +10,15 @@ import (
 )
 
 type TaskDoc struct {
-	Title       string
-	Ref         string
-	Status      string
-	ExecState   string
-	Provider    string
-	RemoteKey   string
-	PlanRef     string
-	PlanDocPath string
+	Title           string
+	Ref             string
+	Status          string
+	ExecState       string
+	Provider        string
+	RemoteKey       string
+	PlanRef         string
+	PlanDocPath     string
+	PlanningDocPath string
 }
 
 type PlanDoc struct {
@@ -70,22 +71,8 @@ func RenderTaskDoc(doc TaskDoc) string {
 		fmt.Sprintf("# %s", doc.Title),
 		"",
 		"## Metadata",
-		fmt.Sprintf("- Task ref: `%s`", doc.Ref),
-		fmt.Sprintf("- Status: `%s`", emptyOrUnknown(doc.Status)),
-		fmt.Sprintf("- Exec state: `%s`", emptyOrUnknown(doc.ExecState)),
 	}
-	if doc.Provider != "" {
-		lines = append(lines, fmt.Sprintf("- Provider: `%s`", doc.Provider))
-	}
-	if doc.RemoteKey != "" {
-		lines = append(lines, fmt.Sprintf("- Remote key: `%s`", doc.RemoteKey))
-	}
-	if doc.PlanRef != "" {
-		lines = append(lines, fmt.Sprintf("- Plan ref: `%s`", doc.PlanRef))
-	}
-	if doc.PlanDocPath != "" {
-		lines = append(lines, fmt.Sprintf("- Plan doc: `%s`", doc.PlanDocPath))
-	}
+	lines = append(lines, renderTaskMetadata(doc))
 	lines = append(
 		lines,
 		"",
@@ -137,35 +124,37 @@ func WriteTaskDoc(task Task, repoRoot string, force bool) (string, error) {
 		return "", err
 	}
 	if err := writeDoc(target, RenderTaskDoc(TaskDoc{
-		Title:       task.Title,
-		Ref:         task.Ref,
-		Status:      task.Status,
-		ExecState:   task.ExecState,
-		Provider:    task.Provider,
-		RemoteKey:   task.RemoteKey,
-		PlanRef:     task.PlanRef,
-		PlanDocPath: task.PlanDocPath,
+		Title:           task.Title,
+		Ref:             task.Ref,
+		Status:          task.Status,
+		ExecState:       task.ExecState,
+		Provider:        task.Provider,
+		RemoteKey:       task.RemoteKey,
+		PlanRef:         task.PlanRef,
+		PlanDocPath:     task.PlanDocPath,
+		PlanningDocPath: task.PlanningDocPath,
 	}), force); err != nil {
 		return "", err
 	}
 	return target, nil
 }
 
-func SyncTaskDoc(task Task, snapshot GitSnapshot, repoRoot string) (string, error) {
+func SyncTaskStateDoc(task Task, repoRoot string) (string, error) {
 	target, err := resolveDocPath(repoRoot, task.DocPath)
 	if err != nil {
 		return "", err
 	}
 
 	body := RenderTaskDoc(TaskDoc{
-		Title:       task.Title,
-		Ref:         task.Ref,
-		Status:      task.Status,
-		ExecState:   task.ExecState,
-		Provider:    task.Provider,
-		RemoteKey:   task.RemoteKey,
-		PlanRef:     task.PlanRef,
-		PlanDocPath: task.PlanDocPath,
+		Title:           task.Title,
+		Ref:             task.Ref,
+		Status:          task.Status,
+		ExecState:       task.ExecState,
+		Provider:        task.Provider,
+		RemoteKey:       task.RemoteKey,
+		PlanRef:         task.PlanRef,
+		PlanDocPath:     task.PlanDocPath,
+		PlanningDocPath: task.PlanningDocPath,
 	})
 	if existing, err := os.ReadFile(target); err == nil {
 		body = string(existing)
@@ -173,10 +162,40 @@ func SyncTaskDoc(task Task, snapshot GitSnapshot, repoRoot string) (string, erro
 		return "", err
 	}
 
+	body, err = replaceMarkdownSection(body, "## Metadata", renderTaskMetadata(TaskDoc{
+		Title:           task.Title,
+		Ref:             task.Ref,
+		Status:          task.Status,
+		ExecState:       task.ExecState,
+		Provider:        task.Provider,
+		RemoteKey:       task.RemoteKey,
+		PlanRef:         task.PlanRef,
+		PlanDocPath:     task.PlanDocPath,
+		PlanningDocPath: task.PlanningDocPath,
+	}))
+	if err != nil {
+		return "", err
+	}
 	body, err = ReplaceGeneratedSection(body, "task-state", renderTaskStateBlock(task))
 	if err != nil {
 		return "", err
 	}
+	if err := writeDoc(target, body, true); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func SyncTaskDoc(task Task, snapshot GitSnapshot, repoRoot string) (string, error) {
+	target, err := SyncTaskStateDoc(task, repoRoot)
+	if err != nil {
+		return "", err
+	}
+	bodyBytes, err := os.ReadFile(target)
+	if err != nil {
+		return "", err
+	}
+	body := string(bodyBytes)
 	body, err = ReplaceGeneratedSection(body, "git-snapshot", renderGitSnapshotBlock(snapshot))
 	if err != nil {
 		return "", err
@@ -221,11 +240,38 @@ func renderTaskStateBlock(task Task) string {
 	if task.PlanDocPath != "" {
 		lines = append(lines, fmt.Sprintf("- Plan doc: `%s`", task.PlanDocPath))
 	}
+	if task.PlanningDocPath != "" && task.PlanningDocPath != task.PlanDocPath {
+		lines = append(lines, fmt.Sprintf("- Planning doc: `%s`", task.PlanningDocPath))
+	}
 	if task.Provider != "" {
 		lines = append(lines, fmt.Sprintf("- Provider: `%s`", task.Provider))
 	}
 	if task.RemoteKey != "" {
 		lines = append(lines, fmt.Sprintf("- Remote key: `%s`", task.RemoteKey))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderTaskMetadata(doc TaskDoc) string {
+	lines := []string{
+		fmt.Sprintf("- Task ref: `%s`", doc.Ref),
+		fmt.Sprintf("- Status: `%s`", emptyOrUnknown(doc.Status)),
+		fmt.Sprintf("- Exec state: `%s`", emptyOrUnknown(doc.ExecState)),
+	}
+	if doc.Provider != "" {
+		lines = append(lines, fmt.Sprintf("- Provider: `%s`", doc.Provider))
+	}
+	if doc.RemoteKey != "" {
+		lines = append(lines, fmt.Sprintf("- Remote key: `%s`", doc.RemoteKey))
+	}
+	if doc.PlanRef != "" {
+		lines = append(lines, fmt.Sprintf("- Plan ref: `%s`", doc.PlanRef))
+	}
+	if doc.PlanDocPath != "" {
+		lines = append(lines, fmt.Sprintf("- Plan doc: `%s`", doc.PlanDocPath))
+	}
+	if doc.PlanningDocPath != "" && doc.PlanningDocPath != doc.PlanDocPath {
+		lines = append(lines, fmt.Sprintf("- Planning doc: `%s`", doc.PlanningDocPath))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -256,6 +302,20 @@ func renderGitSnapshotBlock(snapshot GitSnapshot) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func replaceMarkdownSection(document, heading, body string) (string, error) {
+	headingIndex := strings.Index(document, heading)
+	if headingIndex == -1 {
+		return "", fmt.Errorf("missing section %s", heading)
+	}
+	bodyStart := headingIndex + len(heading)
+	nextHeadingIndex := strings.Index(document[bodyStart:], "\n## ")
+	if nextHeadingIndex == -1 {
+		return document[:bodyStart] + "\n" + body + "\n", nil
+	}
+	sectionEnd := bodyStart + nextHeadingIndex
+	return document[:bodyStart] + "\n" + body + "\n" + document[sectionEnd:], nil
 }
 
 func resolveDocPath(repoRoot, docPath string) (string, error) {

@@ -9,16 +9,13 @@ flowchart TD
   T3["3 Add planning questions command"]
   T4["4 Add doc enrich command"]
   T5["5 Add planning split command"]
-  T_05fca1cf["05fca1cf Plan shadow mode and Taskwarrior import for native AgentQ"]
   T_0cb098fe["0cb098fe Write migration and cutover plan for Go rewrite"]
   T_7f810b55["7f810b55 Add Go parity smoke tests and packaging"]
-  T_8a4139f6["8a4139f6 Design git metadata model for native AgentQ"]
   T_9cabf0e3["9cabf0e3 Plan Go rewrite preserving current workflow"]
 
   T1 --> T4
   T2 --> T5
   T4 --> T5
-  T_8a4139f6 --> T_05fca1cf
   T_7f810b55 --> T_0cb098fe
 ```
 
@@ -29,8 +26,6 @@ flowchart TD
 - `3` `pending` `queued` Add planning questions command (depends: -)
 - `4` `pending` `queued` Add doc enrich command (depends: 1)
 - `5` `pending` `queued` Add planning split command (depends: 2, 4)
-- `05fca1cf` `pending` `queued` Plan shadow mode and Taskwarrior import for native AgentQ (depends: 1890589d, 67ba809a, 8a4139f6)
 - `0cb098fe` `pending` `queued` Write migration and cutover plan for Go rewrite (depends: 064ce55d, 7f810b55)
 - `7f810b55` `pending` `active` Add Go parity smoke tests and packaging (depends: 064ce55d, 0f978042)
-- `8a4139f6` `pending` `active` Design git metadata model for native AgentQ (depends: 67ba809a)
 - `9cabf0e3` `pending` `active` Plan Go rewrite preserving current workflow (depends: -)

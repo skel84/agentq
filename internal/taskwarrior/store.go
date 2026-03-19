@@ -42,6 +42,7 @@ type Task struct {
 	AgentQExecState     string       `json:"agentq_exec_state"`
 	AgentQPushFlags     string       `json:"agentq_push_flags"`
 	AgentQAgentID       string       `json:"agentq_agent_id"`
+	AgentQBranch        string       `json:"agentq_branch"`
 	AgentQPRURL         string       `json:"agentq_pr_url"`
 	AgentQLastError     string       `json:"agentq_last_error"`
 	Depends             []string     `json:"depends"`

@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = "1"
+const schemaVersion = "2"
 
 var ErrNotFound = errors.New("native record not found")
 
@@ -41,34 +41,45 @@ type Plan struct {
 }
 
 type Task struct {
-	ID          int64
-	Ref         string
-	Slug        string
-	Title       string
-	Status      string
-	ExecState   string
-	SourceMode  string
-	Provider    string
-	RemoteUID   string
-	RemoteKey   string
-	RemoteURL   string
-	PlanRef     string
-	PlanDocPath string
-	DocPath     string
-	Branch      string
-	PRURL       string
-	Assignee    string
-	Priority    sql.NullInt64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID              int64
+	Ref             string
+	Slug            string
+	Title           string
+	Status          string
+	ExecState       string
+	SourceMode      string
+	Provider        string
+	RemoteUID       string
+	RemoteKey       string
+	RemoteURL       string
+	PlanRef         string
+	PlanDocPath     string
+	PlanningDocPath string
+	DocPath         string
+	Branch          string
+	PRURL           string
+	Assignee        string
+	Priority        sql.NullInt64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type TaskInput struct {
-	Ref       string
-	Title     string
-	Status    string
-	ExecState string
-	PlanRef   string
+	Ref             string
+	Title           string
+	Status          string
+	ExecState       string
+	SourceMode      string
+	Provider        string
+	RemoteUID       string
+	RemoteKey       string
+	RemoteURL       string
+	PlanRef         string
+	PlanningDocPath string
+	DocPath         string
+	Branch          string
+	PRURL           string
+	Assignee        string
 }
 
 func Init(repoRoot string) (InitResult, error) {
@@ -107,6 +118,9 @@ func Init(repoRoot string) (InitResult, error) {
 		return InitResult{}, err
 	}
 	if _, err := db.Exec(schemaSQL); err != nil {
+		return InitResult{}, err
+	}
+	if err := applyMigrations(db); err != nil {
 		return InitResult{}, err
 	}
 	if _, err := db.Exec(
@@ -247,19 +261,30 @@ func (s Store) AddTask(input TaskInput) (Task, error) {
 	if strings.TrimSpace(input.ExecState) == "" {
 		input.ExecState = "queued"
 	}
+	if strings.TrimSpace(input.SourceMode) == "" {
+		input.SourceMode = "local"
+	}
 
 	var planID any = nil
+	var planDocPath string
 	if strings.TrimSpace(input.PlanRef) != "" {
 		plan, err := s.GetPlan(input.PlanRef)
 		if err != nil {
 			return Task{}, err
 		}
 		planID = plan.ID
+		planDocPath = plan.DocPath
+	}
+	if strings.TrimSpace(input.PlanningDocPath) == "" {
+		input.PlanningDocPath = planDocPath
 	}
 
 	slug := slugify(input.Title)
 	now := time.Now().UTC()
-	docPath := filepath.ToSlash(filepath.Join("docs", "tasks", input.Ref+"-"+slug+".md"))
+	docPath := input.DocPath
+	if strings.TrimSpace(docPath) == "" {
+		docPath = filepath.ToSlash(filepath.Join("docs", "tasks", docRefSegment(input.Ref)+"-"+slug+".md"))
+	}
 
 	db, err := s.openDB()
 	if err != nil {
@@ -270,15 +295,115 @@ func (s Store) AddTask(input TaskInput) (Task, error) {
 	_, err = db.Exec(
 		`INSERT INTO tasks(
 			ref, slug, title, status, exec_state, source_mode, provider, remote_uid, remote_key, remote_url,
-			plan_id, doc_path, branch, pr_url, assignee, priority, created_at, updated_at
-		  ) VALUES(?, ?, ?, ?, ?, 'local', '', '', '', '', ?, ?, '', '', '', NULL, ?, ?)`,
+			plan_id, planning_doc_path, doc_path, branch, pr_url, assignee, priority, created_at, updated_at
+		  ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
 		input.Ref,
 		slug,
 		input.Title,
 		input.Status,
 		input.ExecState,
+		input.SourceMode,
+		input.Provider,
+		input.RemoteUID,
+		input.RemoteKey,
+		input.RemoteURL,
 		planID,
+		input.PlanningDocPath,
 		docPath,
+		input.Branch,
+		input.PRURL,
+		input.Assignee,
+		now.Format(time.RFC3339),
+		now.Format(time.RFC3339),
+	)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.GetTask(input.Ref)
+}
+
+func (s Store) UpsertTask(input TaskInput) (Task, error) {
+	if strings.TrimSpace(input.Ref) == "" {
+		return Task{}, fmt.Errorf("task ref must not be empty")
+	}
+	if strings.TrimSpace(input.Title) == "" {
+		return Task{}, fmt.Errorf("task title must not be empty")
+	}
+	if strings.TrimSpace(input.Status) == "" {
+		input.Status = "pending"
+	}
+	if strings.TrimSpace(input.ExecState) == "" {
+		input.ExecState = "queued"
+	}
+	if strings.TrimSpace(input.SourceMode) == "" {
+		input.SourceMode = "local"
+	}
+
+	var planID any = nil
+	var planDocPath string
+	if strings.TrimSpace(input.PlanRef) != "" {
+		plan, err := s.GetPlan(input.PlanRef)
+		if err != nil {
+			return Task{}, err
+		}
+		planID = plan.ID
+		planDocPath = plan.DocPath
+	}
+	if strings.TrimSpace(input.PlanningDocPath) == "" {
+		input.PlanningDocPath = planDocPath
+	}
+
+	slug := slugify(input.Title)
+	now := time.Now().UTC()
+	docPath := input.DocPath
+	if strings.TrimSpace(docPath) == "" {
+		docPath = filepath.ToSlash(filepath.Join("docs", "tasks", docRefSegment(input.Ref)+"-"+slug+".md"))
+	}
+
+	db, err := s.openDB()
+	if err != nil {
+		return Task{}, err
+	}
+	defer db.Close()
+
+	_, err = db.Exec(
+		`INSERT INTO tasks(
+			ref, slug, title, status, exec_state, source_mode, provider, remote_uid, remote_key, remote_url,
+			plan_id, planning_doc_path, doc_path, branch, pr_url, assignee, priority, created_at, updated_at
+		  ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+		  ON CONFLICT(ref) DO UPDATE SET
+		    slug = excluded.slug,
+		    title = excluded.title,
+		    status = excluded.status,
+		    exec_state = excluded.exec_state,
+		    source_mode = excluded.source_mode,
+		    provider = excluded.provider,
+		    remote_uid = excluded.remote_uid,
+		    remote_key = excluded.remote_key,
+		    remote_url = excluded.remote_url,
+		    plan_id = excluded.plan_id,
+		    planning_doc_path = excluded.planning_doc_path,
+		    doc_path = excluded.doc_path,
+		    branch = excluded.branch,
+		    pr_url = excluded.pr_url,
+		    assignee = excluded.assignee,
+		    updated_at = excluded.updated_at`,
+		input.Ref,
+		slug,
+		input.Title,
+		input.Status,
+		input.ExecState,
+		input.SourceMode,
+		input.Provider,
+		input.RemoteUID,
+		input.RemoteKey,
+		input.RemoteURL,
+		planID,
+		input.PlanningDocPath,
+		docPath,
+		input.Branch,
+		input.PRURL,
+		input.Assignee,
 		now.Format(time.RFC3339),
 		now.Format(time.RFC3339),
 	)
@@ -313,6 +438,7 @@ func (s Store) GetTask(ref string) (Task, error) {
 		    tasks.remote_url,
 		    COALESCE(plans.ref, ''),
 		    COALESCE(plans.doc_path, ''),
+		    tasks.planning_doc_path,
 		    tasks.doc_path,
 		    tasks.branch,
 		    tasks.pr_url,
@@ -338,6 +464,7 @@ func (s Store) GetTask(ref string) (Task, error) {
 		&task.RemoteURL,
 		&task.PlanRef,
 		&task.PlanDocPath,
+		&task.PlanningDocPath,
 		&task.DocPath,
 		&task.Branch,
 		&task.PRURL,
@@ -361,6 +488,83 @@ func (s Store) GetTask(ref string) (Task, error) {
 		return Task{}, err
 	}
 	return task, nil
+}
+
+func (s Store) SetTaskDependencies(ref string, dependencyRefs []string) error {
+	task, err := s.GetTask(ref)
+	if err != nil {
+		return err
+	}
+
+	db, err := s.openDB()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE task_id = ?`, task.ID); err != nil {
+		return err
+	}
+	for _, depRef := range dependencyRefs {
+		depRef = strings.TrimSpace(depRef)
+		if depRef == "" || depRef == ref {
+			continue
+		}
+		dependency, err := s.GetTask(depRef)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT OR IGNORE INTO task_dependencies(task_id, depends_on_task_id) VALUES(?, ?)`,
+			task.ID,
+			dependency.ID,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s Store) TaskDependencies(ref string) ([]string, error) {
+	task, err := s.GetTask(ref)
+	if err != nil {
+		return nil, err
+	}
+
+	db, err := s.openDB()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	rows, err := db.Query(
+		`SELECT depends.ref
+		   FROM task_dependencies
+		   JOIN tasks depends ON depends.id = task_dependencies.depends_on_task_id
+		  WHERE task_dependencies.task_id = ?
+		  ORDER BY depends.ref`,
+		task.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var refs []string
+	for rows.Next() {
+		var depRef string
+		if err := rows.Scan(&depRef); err != nil {
+			return nil, err
+		}
+		refs = append(refs, depRef)
+	}
+	return refs, rows.Err()
 }
 
 func slugify(value string) string {
@@ -387,6 +591,63 @@ func slugify(value string) string {
 		return "item"
 	}
 	return slug
+}
+
+func docRefSegment(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "task"
+	}
+	var builder strings.Builder
+	lastWasDash := false
+	for _, r := range ref {
+		switch {
+		case r >= 'a' && r <= 'z':
+			builder.WriteRune(r)
+			lastWasDash = false
+		case r >= 'A' && r <= 'Z':
+			builder.WriteRune(r)
+			lastWasDash = false
+		case r >= '0' && r <= '9':
+			builder.WriteRune(r)
+			lastWasDash = false
+		case r == '-' || r == '_' || r == '.':
+			builder.WriteRune(r)
+			lastWasDash = false
+		default:
+			if !lastWasDash && builder.Len() > 0 {
+				builder.WriteRune('-')
+				lastWasDash = true
+			}
+		}
+	}
+	result := strings.Trim(builder.String(), "-")
+	if result == "" {
+		return "task"
+	}
+	return result
+}
+
+func applyMigrations(db *sql.DB) error {
+	statements := []string{
+		`ALTER TABLE tasks ADD COLUMN planning_doc_path TEXT NOT NULL DEFAULT ''`,
+	}
+	for _, statement := range statements {
+		if _, err := db.Exec(statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			return err
+		}
+	}
+	if _, err := db.Exec(
+		`UPDATE tasks
+		    SET planning_doc_path = COALESCE(
+		      NULLIF(planning_doc_path, ''),
+		      (SELECT COALESCE(doc_path, '') FROM plans WHERE plans.id = tasks.plan_id),
+		      ''
+		    )`,
+	); err != nil {
+		return err
+	}
+	return nil
 }
 
 const schemaSQL = `
@@ -420,6 +681,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   remote_key TEXT NOT NULL DEFAULT '',
   remote_url TEXT NOT NULL DEFAULT '',
   plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+  planning_doc_path TEXT NOT NULL DEFAULT '',
   doc_path TEXT NOT NULL,
   branch TEXT NOT NULL DEFAULT '',
   pr_url TEXT NOT NULL DEFAULT '',

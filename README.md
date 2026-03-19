@@ -42,6 +42,7 @@ go run ./cmd/agentq --config agentq.github.toml native task add T-001 --title "D
 go run ./cmd/agentq --config agentq.github.toml native doc init plan native-backend-v2
 go run ./cmd/agentq --config agentq.github.toml native doc init task T-001
 go run ./cmd/agentq --config agentq.github.toml native git capture T-001
+go run ./cmd/agentq --config agentq.github.toml native import taskwarrior
 ```
 
 Shell aliases are not used by subprocesses. Point `[taskwarrior].command` at the real Taskwarrior binary.
@@ -103,7 +104,7 @@ Current Go parity:
 - local planning commands: `list`, `graph tasks`, `doc init`, `start`, `block`, `pr`, `done`, `doctor`
 - GitHub remote commands: `publish`, `sync pull`, `sync push`
 - native bootstrap: `native init`
-- native shadow-state commands: `native plan add`, `native task add`, `native doc init`, `native git capture`
+- native shadow-state commands: `native plan add`, `native task add`, `native doc init`, `native git capture`, `native import taskwarrior`
 - Linear remote commands are not implemented yet in Go
 
 ## Verification Note

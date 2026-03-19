@@ -12,6 +12,7 @@ import (
 	ghplanner "github.com/skel84/agentq/internal/github"
 	"github.com/skel84/agentq/internal/native"
 	"github.com/skel84/agentq/internal/planner"
+	"github.com/skel84/agentq/internal/shadow"
 	"github.com/skel84/agentq/internal/taskgraph"
 	"github.com/skel84/agentq/internal/taskwarrior"
 )
@@ -220,6 +221,29 @@ func (r Runner) execute(cfg *config.AppConfig, command Command) error {
 			return err
 		}
 		_, err = fmt.Fprintf(r.Stdout, "Captured git metadata for %s and synced %s\n", task.Ref, path)
+		return err
+	case "native import taskwarrior":
+		nativeStore, err := native.Open(cfg.Taskwarrior.Workdir)
+		if err != nil {
+			return err
+		}
+		store := taskwarrior.NewStore(cfg.Taskwarrior)
+		tasks, err := store.ListAgentQTasks()
+		if err != nil {
+			return err
+		}
+		result, err := shadow.ImportTaskwarrior(nativeStore, tasks)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(
+			r.Stdout,
+			"Imported Taskwarrior tasks: created=%d updated=%d dependencies=%d docs=%d\n",
+			result.Created,
+			result.Updated,
+			result.Dependencies,
+			result.DocsSynced,
+		)
 		return err
 	}
 
@@ -727,6 +751,7 @@ func parseNativeCommand(args []string) (Command, error) {
   agentq native task add <ref> --title <title> [--plan <plan-ref>] [--status <status>] [--exec-state <state>]
   agentq native doc init {plan|task} <ref> [--force]
   agentq native git capture <ref> [--branch <branch>] [--base <branch>]
+  agentq native import taskwarrior
 `
 	if len(args) == 1 && args[0] == "--help" {
 		return Command{Name: "native init", Usage: usage, HelpOnly: true}, nil
@@ -745,6 +770,9 @@ func parseNativeCommand(args []string) (Command, error) {
 	}
 	if len(args) >= 2 && args[0] == "git" && args[1] == "capture" {
 		return parseNativeGitCapture(usage, args[2:])
+	}
+	if len(args) == 2 && args[0] == "import" && args[1] == "taskwarrior" {
+		return Command{Name: "native import taskwarrior", Usage: usage}, nil
 	}
 	return Command{}, &usageError{Usage: usage}
 }
@@ -919,5 +947,6 @@ commands:
   native task add
   native doc init
   native git capture
+  native import taskwarrior
 `
 }
