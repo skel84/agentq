@@ -1,0 +1,131 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeConfig(t *testing.T, commandPath string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agentq.toml")
+	body := `
+[github]
+repo = "skel84/agentq"
+
+[taskwarrior]
+command = ["` + commandPath + `"]
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func writeLinearConfig(t *testing.T, commandPath string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agentq.toml")
+	body := `
+[planner]
+provider = "linear"
+
+[taskwarrior]
+command = ["` + commandPath + `"]
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func writeFakeTaskCommand(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fake-task.sh")
+	body := `#!/bin/sh
+if [ "$1" = "status.any:" ] && [ "$2" = "+agentq" ] && [ "$3" = "export" ]; then
+  cat <<'JSON'
+[{"id":1,"uuid":"uuid-1","description":"Test draft task","status":"pending","project":"agentq","agentq_provider":"github","agentq_mode":"draft","agentq_exec_state":"queued","agentq_local_ref":"1","agentq_doc_status":"draft","agentq_doc_path":"docs/plans/test-draft-task.md"}]
+JSON
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatalf("write fake task command: %v", err)
+	}
+	return path
+}
+
+func TestRunnerRootHelp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+
+	code := runner.Run([]string{"--help"})
+
+	if code != 0 {
+		t.Fatalf("unexpected code %d", code)
+	}
+	if !strings.Contains(stderr.String(), "usage: agentq") {
+		t.Fatalf("expected root usage, got %q", stderr.String())
+	}
+}
+
+func TestParseCommandAllowsRefBeforeFlags(t *testing.T) {
+	command, err := parseCommand("start", []string{"1", "--agent", "francesco"})
+	if err != nil {
+		t.Fatalf("parse start: %v", err)
+	}
+	if command.Ref != "1" || command.Value != "francesco" {
+		t.Fatalf("unexpected command: %#v", command)
+	}
+
+	command, err = parseCommand("doc", []string{"init", "1", "--force"})
+	if err != nil {
+		t.Fatalf("parse doc init: %v", err)
+	}
+	if command.Ref != "1" || !command.Force {
+		t.Fatalf("unexpected command: %#v", command)
+	}
+}
+
+func TestRunnerListUsesTaskwarriorStore(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	configPath := writeConfig(t, writeFakeTaskCommand(t))
+
+	code := runner.Run([]string{"--config", configPath, "list"})
+
+	if code != 0 {
+		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
+	}
+	output := stdout.String()
+	for _, fragment := range []string{"ref", "provider", "draft", "Test draft task"} {
+		if !strings.Contains(output, fragment) {
+			t.Fatalf("expected %q in output %q", fragment, output)
+		}
+	}
+}
+
+func TestRunnerReportsUnimplementedRemoteCommands(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+	configPath := writeLinearConfig(t, writeFakeTaskCommand(t))
+
+	code := runner.Run([]string{"--config", configPath, "sync", "pull"})
+
+	if code != 1 {
+		t.Fatalf("expected exit code 1, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), "remote provider support that is not implemented yet") {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}

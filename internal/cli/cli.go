@@ -1,0 +1,634 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/skel84/agentq/internal/config"
+	"github.com/skel84/agentq/internal/documents"
+	ghplanner "github.com/skel84/agentq/internal/github"
+	"github.com/skel84/agentq/internal/planner"
+	"github.com/skel84/agentq/internal/taskgraph"
+	"github.com/skel84/agentq/internal/taskwarrior"
+)
+
+type Runner struct {
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+type Command struct {
+	Name             string
+	Usage            string
+	HelpOnly         bool
+	Ref              string
+	Value            string
+	Output           string
+	IncludeCompleted bool
+	Force            bool
+}
+
+type usageError struct {
+	Usage string
+}
+
+type pullResult struct {
+	created       int
+	updated       int
+	completed     int
+	skippedClosed int
+}
+
+type pushResult struct {
+	pushed int
+	failed int
+}
+
+type remotePlanner interface {
+	ListItems() ([]planner.RemoteItem, error)
+	CreateFromDraft(task taskwarrior.Task) (planner.RemoteItem, error)
+	TransitionActive(task taskwarrior.Task) error
+	TransitionBlocked(task taskwarrior.Task) error
+	EnsurePRComment(task taskwarrior.Task) (bool, error)
+	EnsureClosed(task taskwarrior.Task) (bool, error)
+}
+
+func (e *usageError) Error() string {
+	return "invalid command usage"
+}
+
+func (r Runner) Run(args []string) int {
+	if r.Stdout == nil || r.Stderr == nil {
+		panic("cli.Runner requires both Stdout and Stderr")
+	}
+
+	root := flag.NewFlagSet("agentq", flag.ContinueOnError)
+	root.SetOutput(r.Stderr)
+	configPath := root.String("config", "agentq.toml", "Path to agentq.toml configuration file")
+	root.Usage = func() {
+		fmt.Fprint(r.Stderr, rootUsage())
+	}
+
+	if err := root.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	rest := root.Args()
+	if len(rest) == 0 {
+		root.Usage()
+		return 2
+	}
+
+	if rest[0] == "help" {
+		root.Usage()
+		return 0
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintln(r.Stderr, err.Error())
+		return 2
+	}
+
+	command, err := parseCommand(rest[0], rest[1:])
+	if err != nil {
+		var usageErr *usageError
+		if errors.As(err, &usageErr) {
+			fmt.Fprint(r.Stderr, usageErr.Usage)
+			return 2
+		}
+		fmt.Fprintf(r.Stderr, "Error: %s\n", err)
+		return 1
+	}
+
+	if command.HelpOnly {
+		fmt.Fprint(r.Stdout, command.Usage)
+		return 0
+	}
+
+	if err := r.execute(cfg, command); err != nil {
+		fmt.Fprintf(r.Stderr, "Error: %s\n", err)
+		return 1
+	}
+	return 0
+}
+
+func (r Runner) execute(cfg *config.AppConfig, command Command) error {
+	store := taskwarrior.NewStore(cfg.Taskwarrior)
+
+	switch command.Name {
+	case "list":
+		return printRows(r.Stdout, store)
+	case "graph tasks":
+		tasks, err := store.ListAgentQTasks()
+		if err != nil {
+			return err
+		}
+		path, err := taskgraph.WriteMarkdown(tasks, cfg.Taskwarrior.Workdir, command.Output, command.IncludeCompleted)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Wrote %s\n", path)
+		return err
+	case "doc init":
+		task, err := store.RequireRef(command.Ref)
+		if err != nil {
+			return err
+		}
+		path, err := documents.InitDoc(task, cfg.Taskwarrior.Workdir, command.Force)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Initialized %s\n", path)
+		return err
+	case "start":
+		task, err := store.SetStarted(command.Ref, command.Value)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Started %s\n", task.Ref())
+		return err
+	case "block":
+		task, err := store.SetBlocked(command.Ref, command.Value)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Blocked %s\n", task.Ref())
+		return err
+	case "pr":
+		task, err := store.SetPR(command.Ref, command.Value)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Attached PR to %s\n", task.Ref())
+		return err
+	case "done":
+		task, err := store.SetDone(command.Ref)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Completed %s\n", task.Ref())
+		return err
+	case "doctor":
+		issues, err := store.Doctor()
+		if err != nil {
+			return err
+		}
+		if len(issues) == 0 {
+			_, err = fmt.Fprintln(r.Stdout, "Doctor is clean.")
+			return err
+		}
+		for _, issue := range issues {
+			if _, err := fmt.Fprintln(r.Stdout, issue); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("doctor found %d issue(s)", len(issues))
+	case "publish":
+		plannerClient, err := plannerFromConfig(cfg)
+		if err != nil {
+			return err
+		}
+		task, err := store.RequireRef(command.Ref)
+		if err != nil {
+			return err
+		}
+		if task.Mode() != "draft" {
+			return fmt.Errorf("task %s is not a draft task", command.Ref)
+		}
+		item, err := plannerClient.CreateFromDraft(task)
+		if err != nil {
+			return err
+		}
+		published, err := store.PromoteDraft(command.Ref, item)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Published %s\n", published.UID())
+		return err
+	case "sync pull":
+		plannerClient, err := plannerFromConfig(cfg)
+		if err != nil {
+			return err
+		}
+		result, err := syncPull(plannerClient, store)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(
+			r.Stdout,
+			"Pull complete: created=%d updated=%d completed=%d skipped_closed=%d\n",
+			result.created,
+			result.updated,
+			result.completed,
+			result.skippedClosed,
+		)
+		return err
+	case "sync push":
+		plannerClient, err := plannerFromConfig(cfg)
+		if err != nil {
+			return err
+		}
+		result, err := syncPush(plannerClient, store)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(r.Stdout, "Push complete: pushed=%d failed=%d\n", result.pushed, result.failed)
+		return err
+	default:
+		return fmt.Errorf("unsupported command %q", command.Name)
+	}
+}
+
+func plannerFromConfig(cfg *config.AppConfig) (remotePlanner, error) {
+	switch cfg.Planner.Provider {
+	case "github":
+		if cfg.GitHub == nil {
+			return nil, fmt.Errorf("missing [github] configuration for planner provider 'github'")
+		}
+		return ghplanner.NewClient(*cfg.GitHub), nil
+	case "linear":
+		return nil, fmt.Errorf(
+			"go rewrite loaded planner=%s task_command=%s. command requires remote provider support that is not implemented yet",
+			cfg.Planner.Provider,
+			strings.Join(cfg.Taskwarrior.Command, " "),
+		)
+	default:
+		return nil, fmt.Errorf("unsupported planner provider %q", cfg.Planner.Provider)
+	}
+}
+
+func syncPull(plannerClient remotePlanner, store taskwarrior.Store) (pullResult, error) {
+	result := pullResult{}
+	tasks, err := store.ListAgentQTasks()
+	if err != nil {
+		return result, err
+	}
+	localByUID := map[string]taskwarrior.Task{}
+	for _, task := range tasks {
+		if task.UID() != "" {
+			localByUID[task.UID()] = task
+		}
+	}
+	items, err := plannerClient.ListItems()
+	if err != nil {
+		return result, err
+	}
+	for _, item := range items {
+		current, ok := localByUID[item.UID]
+		if !ok {
+			if item.RemoteStatus == "done" || item.RemoteStatus == "canceled" {
+				result.skippedClosed++
+				continue
+			}
+			if _, err := store.CreateFromRemote(item); err != nil {
+				return result, err
+			}
+			result.created++
+			continue
+		}
+		if _, err := store.UpdateRemoteFields(current, item); err != nil {
+			return result, err
+		}
+		result.updated++
+		if (item.RemoteStatus == "done" || item.RemoteStatus == "canceled") && current.Status != "completed" {
+			if _, err := store.CompleteUpstreamClosed(item.UID); err != nil {
+				return result, err
+			}
+			result.completed++
+		}
+	}
+	return result, nil
+}
+
+func syncPush(plannerClient remotePlanner, store taskwarrior.Store) (pushResult, error) {
+	result := pushResult{}
+	tasks, err := store.ListAgentQTasks()
+	if err != nil {
+		return result, err
+	}
+	for _, task := range tasks {
+		flags := task.PushFlags()
+		if len(flags) == 0 {
+			continue
+		}
+		remoteStatus := ""
+		for _, flag := range []string{"start", "block", "pr", "done"} {
+			if !slicesContains(flags, flag) {
+				continue
+			}
+			switch flag {
+			case "start":
+				if err := plannerClient.TransitionActive(task); err != nil {
+					if _, setErr := store.SetLastError(task.UID(), err.Error()); setErr != nil {
+						return result, setErr
+					}
+					result.failed++
+					goto nextTask
+				}
+				remoteStatus = "active"
+			case "block":
+				if err := plannerClient.TransitionBlocked(task); err != nil {
+					if _, setErr := store.SetLastError(task.UID(), err.Error()); setErr != nil {
+						return result, setErr
+					}
+					result.failed++
+					goto nextTask
+				}
+				remoteStatus = "blocked"
+			case "pr":
+				if _, err := plannerClient.EnsurePRComment(task); err != nil {
+					if _, setErr := store.SetLastError(task.UID(), err.Error()); setErr != nil {
+						return result, setErr
+					}
+					result.failed++
+					goto nextTask
+				}
+			case "done":
+				if _, err := plannerClient.EnsureClosed(task); err != nil {
+					if _, setErr := store.SetLastError(task.UID(), err.Error()); setErr != nil {
+						return result, setErr
+					}
+					result.failed++
+					goto nextTask
+				}
+				remoteStatus = "done"
+			}
+		}
+		if _, err := store.ClearPushState(task.UID(), remoteStatus); err != nil {
+			return result, err
+		}
+		result.pushed++
+	nextTask:
+	}
+	return result, nil
+}
+
+func slicesContains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func printRows(writer io.Writer, store taskwarrior.Store) error {
+	rows, err := store.ListRows()
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		_, err := fmt.Fprintln(writer, "No AgentQ tasks found.")
+		return err
+	}
+
+	headers := []string{
+		"ref",
+		"provider",
+		"mode",
+		"status",
+		"exec_state",
+		"project",
+		"milestone",
+		"doc_status",
+		"doc_path",
+		"description",
+		"dirty",
+	}
+	widths := map[string]int{}
+	for _, header := range headers {
+		widths[header] = len(header)
+	}
+
+	values := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		record := map[string]string{
+			"ref":         row.Ref,
+			"provider":    row.Provider,
+			"mode":        row.Mode,
+			"status":      row.Status,
+			"exec_state":  row.ExecState,
+			"project":     row.Project,
+			"milestone":   row.Milestone,
+			"doc_status":  row.DocStatus,
+			"doc_path":    row.DocPath,
+			"description": row.Description,
+			"dirty":       row.Dirty,
+		}
+		values = append(values, record)
+		for _, header := range headers {
+			if width := len(record[header]); width > widths[header] {
+				widths[header] = width
+			}
+		}
+	}
+
+	if _, err := fmt.Fprintln(writer, joinRow(headers, widths)); err != nil {
+		return err
+	}
+	separators := make([]string, 0, len(headers))
+	for _, header := range headers {
+		separators = append(separators, strings.Repeat("-", widths[header]))
+	}
+	if _, err := fmt.Fprintln(writer, strings.Join(separators, "  ")); err != nil {
+		return err
+	}
+	for _, row := range values {
+		cells := make([]string, 0, len(headers))
+		for _, header := range headers {
+			cells = append(cells, fmt.Sprintf("%-*s", widths[header], row[header]))
+		}
+		if _, err := fmt.Fprintln(writer, strings.Join(cells, "  ")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func joinRow(headers []string, widths map[string]int) string {
+	cells := make([]string, 0, len(headers))
+	for _, header := range headers {
+		cells = append(cells, fmt.Sprintf("%-*s", widths[header], header))
+	}
+	return strings.Join(cells, "  ")
+}
+
+func parseCommand(name string, args []string) (Command, error) {
+	switch name {
+	case "list":
+		return parseLeafCommand("list", "usage: agentq list\n", args)
+	case "publish":
+		return parseSingleRefCommand("publish", "usage: agentq publish <ref>\n", args)
+	case "start":
+		return parseRefWithValueCommand("start", "usage: agentq start <ref> --agent <id>\n", "agent", args)
+	case "block":
+		return parseRefWithValueCommand("block", "usage: agentq block <ref> --reason <text>\n", "reason", args)
+	case "pr":
+		return parseRefWithValueCommand("pr", "usage: agentq pr <ref> --url <url>\n", "url", args)
+	case "done":
+		return parseSingleRefCommand("done", "usage: agentq done <ref>\n", args)
+	case "doctor":
+		return parseLeafCommand("doctor", "usage: agentq doctor\n", args)
+	case "graph":
+		return parseGraphCommand(args)
+	case "doc":
+		return parseDocCommand(args)
+	case "sync":
+		return parseSyncCommand(args)
+	default:
+		return Command{}, fmt.Errorf("unsupported command %q", name)
+	}
+}
+
+func parseLeafCommand(name, usage string, args []string) (Command, error) {
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: name, Usage: usage, HelpOnly: true}, nil
+	}
+	if len(args) != 0 {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return Command{Name: name, Usage: usage}, nil
+}
+
+func parseSingleRefCommand(name, usage string, args []string) (Command, error) {
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: name, Usage: usage, HelpOnly: true}, nil
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return Command{Name: name, Usage: usage, Ref: args[0]}, nil
+}
+
+func parseRefWithValueCommand(name, usage, flagName string, args []string) (Command, error) {
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: name, Usage: usage, HelpOnly: true}, nil
+	}
+
+	var ref string
+	var value string
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--"+flagName:
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			value = args[index]
+		case strings.HasPrefix(argument, "--"+flagName+"="):
+			value = strings.TrimPrefix(argument, "--"+flagName+"=")
+		case strings.HasPrefix(argument, "-"):
+			return Command{}, &usageError{Usage: usage}
+		default:
+			if ref != "" {
+				return Command{}, &usageError{Usage: usage}
+			}
+			ref = argument
+		}
+	}
+
+	if ref == "" || strings.TrimSpace(value) == "" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return Command{Name: name, Usage: usage, Ref: ref, Value: value}, nil
+}
+
+func parseGraphCommand(args []string) (Command, error) {
+	usage := "usage: agentq graph tasks [--output <path>] [--include-completed]\n"
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: "graph tasks", Usage: usage, HelpOnly: true}, nil
+	}
+	if len(args) == 0 || args[0] != "tasks" {
+		return Command{}, &usageError{Usage: usage}
+	}
+
+	command := Command{Name: "graph tasks", Usage: usage}
+	for index := 1; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--include-completed":
+			command.IncludeCompleted = true
+		case argument == "--output":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Output = args[index]
+		case strings.HasPrefix(argument, "--output="):
+			command.Output = strings.TrimPrefix(argument, "--output=")
+		default:
+			return Command{}, &usageError{Usage: usage}
+		}
+	}
+	return command, nil
+}
+
+func parseDocCommand(args []string) (Command, error) {
+	usage := "usage: agentq doc init <ref> [--force]\n"
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: "doc init", Usage: usage, HelpOnly: true}, nil
+	}
+	if len(args) == 0 || args[0] != "init" {
+		return Command{}, &usageError{Usage: usage}
+	}
+
+	command := Command{Name: "doc init", Usage: usage}
+	for index := 1; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--force":
+			command.Force = true
+		case strings.HasPrefix(argument, "-"):
+			return Command{}, &usageError{Usage: usage}
+		default:
+			if command.Ref != "" {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Ref = argument
+		}
+	}
+	if command.Ref == "" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return command, nil
+}
+
+func parseSyncCommand(args []string) (Command, error) {
+	usage := "usage: agentq sync {pull|push}\n"
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: "sync", Usage: usage, HelpOnly: true}, nil
+	}
+	if len(args) != 1 {
+		return Command{}, &usageError{Usage: usage}
+	}
+	if args[0] != "pull" && args[0] != "push" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return Command{Name: "sync " + args[0], Usage: usage}, nil
+}
+
+func rootUsage() string {
+	return `usage: agentq [--config <path>] {list,graph,doc,publish,start,block,pr,done,doctor,sync} ...
+
+commands:
+  list
+  graph tasks
+  doc init
+  publish
+  start
+  block
+  pr
+  done
+  doctor
+  sync pull
+  sync push
+`
+}

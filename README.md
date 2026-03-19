@@ -9,6 +9,8 @@ Current scope:
 - explicit `sync pull` and `sync push`
 - no SQLite yet
 
+The Python implementation in `src/agentq` remains the reference path. The Go rewrite in `cmd/agentq` now covers the local planning flow plus GitHub `publish` / `sync pull` / `sync push`, while Linear remote parity is still pending.
+
 See [docs/taskwarrior-v0.md](/Users/francesco/repos/agentq/docs/taskwarrior-v0.md) for the design.
 
 ## Quick Start
@@ -17,6 +19,12 @@ See [docs/taskwarrior-v0.md](/Users/francesco/repos/agentq/docs/taskwarrior-v0.m
 2. Copy [agentq.toml.sample](/Users/francesco/repos/agentq/agentq.toml.sample) to `agentq.toml` and set your repo.
 3. Run `python3 -m pip install -e .`
 4. Run `agentq sync pull`
+
+For the Go rewrite:
+
+```bash
+go run ./cmd/agentq --config agentq.github.toml list
+```
 
 Shell aliases are not used by subprocesses. Point `[taskwarrior].command` at the real Taskwarrior binary.
 
@@ -71,6 +79,12 @@ That writes [docs/plans/task-dependency-graph.md](/Users/francesco/repos/agentq/
 - `agentq done <ref>`
 - `agentq sync push`
 - `agentq doctor`
+
+Current Go parity:
+
+- local planning commands: `list`, `graph tasks`, `doc init`, `start`, `block`, `pr`, `done`, `doctor`
+- GitHub remote commands: `publish`, `sync pull`, `sync push`
+- Linear remote commands are not implemented yet in Go
 
 ## Verification Note
 
