@@ -47,6 +47,14 @@ func TestInitCreatesGitHubScaffold(t *testing.T) {
 	if !strings.Contains(string(configBody), `repo = "skel84/example"`) {
 		t.Fatalf("unexpected config body: %s", configBody)
 	}
+
+	hookInfo, err := os.Stat(filepath.Join(root, ".agentq-task/hooks/on-add.agentq.py"))
+	if err != nil {
+		t.Fatalf("stat hook: %v", err)
+	}
+	if hookInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("expected executable hook, got %#o", hookInfo.Mode().Perm())
+	}
 }
 
 func TestInitIsIdempotentWithoutForce(t *testing.T) {
@@ -77,5 +85,46 @@ func TestInitIsIdempotentWithoutForce(t *testing.T) {
 	}
 	if len(result.Skipped) == 0 {
 		t.Fatalf("expected skipped files")
+	}
+}
+
+func TestInitRepairsHookPermissionsWithoutForce(t *testing.T) {
+	root := t.TempDir()
+
+	if _, err := Init(Options{
+		RepoRoot:    root,
+		ConfigPath:  "agentq.toml",
+		Planner:     "github",
+		Repo:        "skel84/example",
+		TaskCommand: "/usr/bin/task",
+	}); err != nil {
+		t.Fatalf("first init: %v", err)
+	}
+
+	hookPath := filepath.Join(root, ".agentq-task", "hooks", "on-add.agentq.py")
+	if err := os.Chmod(hookPath, 0o644); err != nil {
+		t.Fatalf("chmod hook: %v", err)
+	}
+
+	result, err := Init(Options{
+		RepoRoot:    root,
+		ConfigPath:  "agentq.toml",
+		Planner:     "github",
+		Repo:        "skel84/example",
+		TaskCommand: "/usr/bin/task",
+	})
+	if err != nil {
+		t.Fatalf("second init: %v", err)
+	}
+	if len(result.Updated) == 0 {
+		t.Fatalf("expected hook permission repair to count as an update")
+	}
+
+	hookInfo, err := os.Stat(hookPath)
+	if err != nil {
+		t.Fatalf("stat hook: %v", err)
+	}
+	if hookInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("expected repaired executable hook, got %#o", hookInfo.Mode().Perm())
 	}
 }

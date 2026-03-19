@@ -200,6 +200,13 @@ func TestRunnerInitCreatesScaffoldWithoutConfig(t *testing.T) {
 			t.Fatalf("expected %s: %v", path, err)
 		}
 	}
+	hookInfo, err := os.Stat(filepath.Join(root, ".agentq-task", "hooks", "on-add.agentq.py"))
+	if err != nil {
+		t.Fatalf("stat hook: %v", err)
+	}
+	if hookInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("expected executable hook, got %#o", hookInfo.Mode().Perm())
+	}
 }
 
 func TestRunnerReportsUnimplementedRemoteCommands(t *testing.T) {

@@ -168,9 +168,16 @@ func (s Store) loadAgentQTasks() ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	var tasks []Task
-	if err := json.Unmarshal([]byte(output), &tasks); err != nil {
+	var raw []Task
+	if err := json.Unmarshal([]byte(output), &raw); err != nil {
 		return nil, err
+	}
+	tasks := make([]Task, 0, len(raw))
+	for _, task := range raw {
+		if strings.TrimSpace(task.Status) == "deleted" {
+			continue
+		}
+		tasks = append(tasks, task)
 	}
 	return tasks, nil
 }

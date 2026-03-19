@@ -48,7 +48,11 @@ class TaskwarriorStore:
     def _load_agentq_tasks(self) -> list[TaskRecord]:
         output = self._run("status.any:", f"+{self.config.agent_tag}", "export")
         payload = json.loads(output)
-        return [TaskRecord(raw=item) for item in payload]
+        return [
+            TaskRecord(raw=item)
+            for item in payload
+            if str(item.get("status", "")).strip() != "deleted"
+        ]
 
     def _build_local_ref(self, task: TaskRecord) -> str:
         if task.id not in (None, "0"):

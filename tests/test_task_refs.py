@@ -81,6 +81,34 @@ class TaskRefTests(unittest.TestCase):
             ],
         )
 
+    def test_get_by_ref_ignores_deleted_tasks_with_same_local_ref(self) -> None:
+        deleted = TaskRecord(
+            raw={
+                "id": 0,
+                "uuid": "deleted-1111-2222-3333-444444444444",
+                "status": "deleted",
+                "description": "Deleted draft",
+                "agentq_local_ref": "1",
+            }
+        )
+        pending = TaskRecord(
+            raw={
+                "id": 1,
+                "uuid": "pending-5555-6666-7777-888888888888",
+                "status": "pending",
+                "description": "Pending draft",
+                "agentq_local_ref": "1",
+                "agentq_doc_path": "docs/plans/pending-draft.md",
+            }
+        )
+        store = HealingStore([deleted, pending])
+
+        task = store.require_ref("1")
+
+        self.assertEqual(task.uuid, "pending-5555-6666-7777-888888888888")
+        self.assertEqual(task.doc_path, "docs/plans/pending-draft.md")
+
+
 
 if __name__ == "__main__":
     unittest.main()

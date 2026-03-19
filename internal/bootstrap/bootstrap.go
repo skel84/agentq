@@ -111,13 +111,14 @@ func Init(options Options) (Result, error) {
 	files := []struct {
 		path     string
 		template string
+		mode     os.FileMode
 	}{
-		{path: configAbs, template: configTemplate(planner)},
-		{path: filepath.Join(repoRoot, defaultTaskRC), template: "taskrc.tmpl"},
-		{path: filepath.Join(repoRoot, defaultHookPath), template: "on-add.agentq.py.tmpl"},
-		{path: filepath.Join(repoRoot, defaultCodexPath), template: "codex-agentq.md.tmpl"},
-		{path: filepath.Join(repoRoot, "docs/plans/.gitkeep"), template: ""},
-		{path: filepath.Join(repoRoot, "docs/tasks/.gitkeep"), template: ""},
+		{path: configAbs, template: configTemplate(planner), mode: 0o644},
+		{path: filepath.Join(repoRoot, defaultTaskRC), template: "taskrc.tmpl", mode: 0o644},
+		{path: filepath.Join(repoRoot, defaultHookPath), template: "on-add.agentq.py.tmpl", mode: 0o755},
+		{path: filepath.Join(repoRoot, defaultCodexPath), template: "codex-agentq.md.tmpl", mode: 0o644},
+		{path: filepath.Join(repoRoot, "docs/plans/.gitkeep"), template: "", mode: 0o644},
+		{path: filepath.Join(repoRoot, "docs/tasks/.gitkeep"), template: "", mode: 0o644},
 	}
 
 	for _, file := range files {
@@ -129,7 +130,7 @@ func Init(options Options) (Result, error) {
 			}
 			body = rendered
 		}
-		if err := writeManagedFile(repoRoot, file.path, body, options.Force, &result); err != nil {
+		if err := writeManagedFile(repoRoot, file.path, body, file.mode, options.Force, &result); err != nil {
 			return result, err
 		}
 	}
@@ -228,9 +229,12 @@ func defaultLocalProject(planner, repo, team, repoRoot string) string {
 	return filepath.Base(repoRoot)
 }
 
-func writeManagedFile(repoRoot, path string, body []byte, force bool, result *Result) error {
+func writeManagedFile(repoRoot, path string, body []byte, mode os.FileMode, force bool, result *Result) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
+	}
+	if mode == 0 {
+		mode = 0o644
 	}
 
 	rel, err := filepath.Rel(repoRoot, path)
@@ -239,10 +243,18 @@ func writeManagedFile(repoRoot, path string, body []byte, force bool, result *Re
 	}
 	rel = filepath.ToSlash(rel)
 
+	info, statErr := os.Stat(path)
 	existing, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		if bytes.Equal(existing, body) {
+			if info != nil && info.Mode().Perm() != mode {
+				if err := os.Chmod(path, mode); err != nil {
+					return err
+				}
+				result.Updated = append(result.Updated, rel)
+				return nil
+			}
 			result.Skipped = append(result.Skipped, rel)
 			return nil
 		}
@@ -250,18 +262,21 @@ func writeManagedFile(repoRoot, path string, body []byte, force bool, result *Re
 			result.Skipped = append(result.Skipped, rel)
 			return nil
 		}
-		if err := os.WriteFile(path, body, 0o644); err != nil {
+		if err := os.WriteFile(path, body, mode); err != nil {
 			return err
 		}
 		result.Updated = append(result.Updated, rel)
 		return nil
 	case os.IsNotExist(err):
-		if err := os.WriteFile(path, body, 0o644); err != nil {
+		if err := os.WriteFile(path, body, mode); err != nil {
 			return err
 		}
 		result.Created = append(result.Created, rel)
 		return nil
 	default:
+		if statErr == nil {
+			_ = info
+		}
 		return err
 	}
 }
@@ -299,7 +314,7 @@ func ensureGitIgnore(repoRoot string, _ bool, result *Result) error {
 		updated += "\n"
 	}
 	updated += strings.Join(missing, "\n") + "\n"
-	return writeManagedFile(repoRoot, path, []byte(updated), true, result)
+	return writeManagedFile(repoRoot, path, []byte(updated), 0o644, true, result)
 }
 
 func ensureAgentsFile(repoRoot string, _ bool, result *Result) error {
@@ -322,5 +337,5 @@ func ensureAgentsFile(repoRoot string, _ bool, result *Result) error {
 	if strings.TrimSpace(current) != "" {
 		updated = strings.TrimRight(current, "\n") + "\n\n" + block
 	}
-	return writeManagedFile(repoRoot, path, []byte(updated), true, result)
+	return writeManagedFile(repoRoot, path, []byte(updated), 0o644, true, result)
 }
