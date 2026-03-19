@@ -80,7 +80,15 @@ func TestRunnerRootHelp(t *testing.T) {
 }
 
 func TestParseCommandAllowsRefBeforeFlags(t *testing.T) {
-	command, err := parseCommand("start", []string{"1", "--agent", "francesco"})
+	command, err := parseCommand("init", []string{"--planner", "github", "--repo", "skel84/example", "--task-command", "/usr/bin/task"})
+	if err != nil {
+		t.Fatalf("parse init: %v", err)
+	}
+	if command.Name != "init" || command.Planner != "github" || command.Repo != "skel84/example" || command.TaskCommand != "/usr/bin/task" {
+		t.Fatalf("unexpected init command: %#v", command)
+	}
+
+	command, err = parseCommand("start", []string{"1", "--agent", "francesco"})
 	if err != nil {
 		t.Fatalf("parse start: %v", err)
 	}
@@ -151,6 +159,45 @@ func TestRunnerListUsesTaskwarriorStore(t *testing.T) {
 	for _, fragment := range []string{"ref", "provider", "draft", "Test draft task"} {
 		if !strings.Contains(output, fragment) {
 			t.Fatalf("expected %q in output %q", fragment, output)
+		}
+	}
+}
+
+func TestRunnerInitCreatesScaffoldWithoutConfig(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := Runner{Stdout: &stdout, Stderr: &stderr}
+
+	root := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer func() {
+		if chdirErr := os.Chdir(cwd); chdirErr != nil {
+			t.Fatalf("restore cwd: %v", chdirErr)
+		}
+	}()
+	if err := os.Chdir(root); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+
+	code := runner.Run([]string{"init", "--repo", "skel84/example", "--task-command", "/usr/bin/task"})
+
+	if code != 0 {
+		t.Fatalf("expected success, got %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Initialized repo-local AgentQ scaffold.") {
+		t.Fatalf("unexpected stdout: %q", stdout.String())
+	}
+	for _, path := range []string{
+		"agentq.toml",
+		".agentq-task/taskrc",
+		".agentq-task/hooks/on-add.agentq.py",
+		".codex/agentq.md",
+		"AGENTS.md",
+	} {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			t.Fatalf("expected %s: %v", path, err)
 		}
 	}
 }

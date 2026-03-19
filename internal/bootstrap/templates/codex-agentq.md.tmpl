@@ -1,0 +1,25 @@
+# AgentQ Repo Instructions
+
+This repo uses AgentQ with Taskwarrior as the live local task backend today.
+
+Use these rules:
+
+- run AgentQ commands with `agentq --config ./agentq.toml ...`
+- treat Taskwarrior as authoritative for local task state
+- treat `.agentq/state.db` as shadow state only if native commands are enabled later
+- keep planning docs in `docs/plans/`
+- keep task dossiers in `docs/tasks/`
+
+Create a local draft task with:
+
+```bash
+{{ .TaskCommand }} rc:.agentq-task/taskrc add +agentq "Plan the next feature"
+```
+
+Then initialize the planning doc with:
+
+```bash
+agentq --config ./agentq.toml doc init <ref>
+```
+
+The repo-local Taskwarrior hook at `.agentq-task/hooks/on-add.agentq.py` fills the default AgentQ UDAs for draft tasks.

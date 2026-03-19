@@ -21,6 +21,22 @@ Start with:
 
 ## Use It Today
 
+For a new repo, the intended setup is now:
+
+```bash
+agentq init --planner github --repo owner/repo
+```
+
+That scaffolds:
+
+- `agentq.toml`
+- `.agentq-task/taskrc`
+- `.agentq-task/hooks/on-add.agentq.py`
+- `.codex/agentq.md`
+- `AGENTS.md`
+- `docs/plans/`
+- `docs/tasks/`
+
 If you want the stable path, use the Python CLI on top of Taskwarrior:
 
 ```bash
@@ -41,13 +57,12 @@ The Go CLI is good enough to exercise locally on top of the same Taskwarrior sto
 
 ## Quick Start
 
-1. Point AgentQ at a real Taskwarrior binary.
-2. Pick a config file:
-   `agentq.github.toml` for local planning in this repo
-   `agentq.toml` for the GitHub-tracked queue
-   `agentq.linear.toml` for the Linear-backed queue
-3. Run `list` first to verify the store and config are correct.
-4. Use the workflow in [docs/user-guide.md](/Users/francesco/repos/agentq/docs/user-guide.md).
+1. Install the `agentq` binary on your `PATH`.
+2. In a repo, run `agentq init --planner github --repo owner/repo`.
+3. Create a local draft with the repo-local Taskwarrior rc:
+   `/path/to/task rc:.agentq-task/taskrc add +agentq "Plan the next feature"`
+4. Run `agentq --config ./agentq.toml list`.
+5. Use the workflow in [docs/user-guide.md](/Users/francesco/repos/agentq/docs/user-guide.md).
 
 Shell aliases are not used by subprocesses. Configure `[taskwarrior].command` with the real Taskwarrior path.
 

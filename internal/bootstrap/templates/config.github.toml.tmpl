@@ -1,0 +1,30 @@
+[planner]
+provider = "github"
+
+[github]
+repo = {{ tomlString .Repo }}
+state = "open"
+limit = 200
+include_labels = []
+exclude_labels = []
+ready_label = "agent-ready"
+active_label = "agent-active"
+blocked_label = "agent-blocked"
+
+[planning]
+enabled = true
+trigger_tag = "agentq"
+default_local_project = {{ tomlString .DefaultLocalProject }}
+default_milestone = ""
+default_doc_dir = "docs/plans"
+default_doc_type = "design"
+default_doc_status = "draft"
+default_doc_ext = ".md"
+auto_doc_path = true
+default_exec_state = "queued"
+
+[taskwarrior]
+command = [{{ tomlString .TaskCommand }}]
+extra_args = [
+  "rc:.agentq-task/taskrc",
+]

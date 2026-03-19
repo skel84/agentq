@@ -1,0 +1,32 @@
+[planner]
+provider = "linear"
+
+[linear]
+api_url = "https://api.linear.app/graphql"
+api_key_env = "LINEAR_API_KEY"
+limit = 200
+page_size = 50
+timeout_seconds = 30
+team_keys = [{{ tomlString .Team }}]
+project_names = []
+cycle_names = []
+include_states = ["Backlog", "Todo", "In Progress", "Blocked"]
+exclude_states = []
+
+[planning]
+enabled = true
+trigger_tag = "agentq"
+default_local_project = {{ tomlString .DefaultLocalProject }}
+default_milestone = ""
+default_doc_dir = "docs/plans"
+default_doc_type = "design"
+default_doc_status = "draft"
+default_doc_ext = ".md"
+auto_doc_path = true
+default_exec_state = "queued"
+
+[taskwarrior]
+command = [{{ tomlString .TaskCommand }}]
+extra_args = [
+  "rc:.agentq-task/taskrc",
+]

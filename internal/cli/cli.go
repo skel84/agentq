@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
+	"github.com/skel84/agentq/internal/bootstrap"
 	"github.com/skel84/agentq/internal/config"
 	"github.com/skel84/agentq/internal/documents"
 	ghplanner "github.com/skel84/agentq/internal/github"
@@ -38,6 +40,10 @@ type Command struct {
 	PlanRef          string
 	Branch           string
 	BaseBranch       string
+	Planner          string
+	Repo             string
+	Team             string
+	TaskCommand      string
 }
 
 type usageError struct {
@@ -99,12 +105,6 @@ func (r Runner) Run(args []string) int {
 		return 0
 	}
 
-	cfg, err := config.Load(*configPath)
-	if err != nil {
-		fmt.Fprintln(r.Stderr, err.Error())
-		return 2
-	}
-
 	command, err := parseCommand(rest[0], rest[1:])
 	if err != nil {
 		var usageErr *usageError
@@ -121,11 +121,68 @@ func (r Runner) Run(args []string) int {
 		return 0
 	}
 
+	if command.Name == "init" {
+		if err := r.executeInit(*configPath, command); err != nil {
+			fmt.Fprintf(r.Stderr, "Error: %s\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintln(r.Stderr, err.Error())
+		return 2
+	}
+
 	if err := r.execute(cfg, command); err != nil {
 		fmt.Fprintf(r.Stderr, "Error: %s\n", err)
 		return 1
 	}
 	return 0
+}
+
+func (r Runner) executeInit(configPath string, command Command) error {
+	repoRoot, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	result, err := bootstrap.Init(bootstrap.Options{
+		RepoRoot:    repoRoot,
+		ConfigPath:  configPath,
+		Planner:     command.Planner,
+		Repo:        command.Repo,
+		Team:        command.Team,
+		TaskCommand: command.TaskCommand,
+		Force:       command.Force,
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(r.Stdout, "Initialized repo-local AgentQ scaffold."); err != nil {
+		return err
+	}
+	for _, group := range []struct {
+		label string
+		items []string
+	}{
+		{label: "Created", items: result.Created},
+		{label: "Updated", items: result.Updated},
+		{label: "Skipped", items: result.Skipped},
+	} {
+		if len(group.items) == 0 {
+			continue
+		}
+		if _, err := fmt.Fprintf(r.Stdout, "%s:\n", group.label); err != nil {
+			return err
+		}
+		for _, item := range group.items {
+			if _, err := fmt.Fprintf(r.Stdout, "  - %s\n", item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (r Runner) execute(cfg *config.AppConfig, command Command) error {
@@ -589,6 +646,8 @@ func joinRow(headers []string, widths map[string]int) string {
 
 func parseCommand(name string, args []string) (Command, error) {
 	switch name {
+	case "init":
+		return parseInitCommand(args)
 	case "list":
 		return parseLeafCommand("list", "usage: agentq list\n", args)
 	case "publish":
@@ -614,6 +673,60 @@ func parseCommand(name string, args []string) (Command, error) {
 	default:
 		return Command{}, fmt.Errorf("unsupported command %q", name)
 	}
+}
+
+func parseInitCommand(args []string) (Command, error) {
+	usage := "usage: agentq init [--planner <github|linear>] [--repo <owner/repo>] [--team <key>] [--task-command <path>] [--force]\n"
+	if len(args) == 1 && args[0] == "--help" {
+		return Command{Name: "init", Usage: usage, HelpOnly: true}, nil
+	}
+
+	command := Command{Name: "init", Usage: usage, Planner: "github"}
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--planner":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Planner = args[index]
+		case strings.HasPrefix(argument, "--planner="):
+			command.Planner = strings.TrimPrefix(argument, "--planner=")
+		case argument == "--repo":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Repo = args[index]
+		case strings.HasPrefix(argument, "--repo="):
+			command.Repo = strings.TrimPrefix(argument, "--repo=")
+		case argument == "--team":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.Team = args[index]
+		case strings.HasPrefix(argument, "--team="):
+			command.Team = strings.TrimPrefix(argument, "--team=")
+		case argument == "--task-command":
+			index++
+			if index >= len(args) {
+				return Command{}, &usageError{Usage: usage}
+			}
+			command.TaskCommand = args[index]
+		case strings.HasPrefix(argument, "--task-command="):
+			command.TaskCommand = strings.TrimPrefix(argument, "--task-command=")
+		case argument == "--force":
+			command.Force = true
+		default:
+			return Command{}, &usageError{Usage: usage}
+		}
+	}
+	if command.Planner != "github" && command.Planner != "linear" {
+		return Command{}, &usageError{Usage: usage}
+	}
+	return command, nil
 }
 
 func parseLeafCommand(name, usage string, args []string) (Command, error) {
@@ -928,9 +1041,10 @@ func parseNativeGitCapture(usage string, args []string) (Command, error) {
 }
 
 func rootUsage() string {
-	return `usage: agentq [--config <path>] {list,graph,doc,publish,start,block,pr,done,doctor,sync,native} ...
+	return `usage: agentq [--config <path>] {init,list,graph,doc,publish,start,block,pr,done,doctor,sync,native} ...
 
 commands:
+  init
   list
   graph tasks
   doc init

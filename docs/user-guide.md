@@ -18,6 +18,22 @@ The important boundary is:
 
 ## Choose A Config
 
+For a new repo, start with:
+
+```bash
+agentq init --planner github --repo owner/repo
+```
+
+That creates the repo-local pieces AgentQ needs today:
+
+- `agentq.toml`
+- `.agentq-task/taskrc`
+- `.agentq-task/hooks/on-add.agentq.py`
+- `.codex/agentq.md`
+- `AGENTS.md`
+- `docs/plans/`
+- `docs/tasks/`
+
 This repo already has working configs:
 
 - [agentq.github.toml](/Users/francesco/repos/agentq/agentq.github.toml): local planning flow for this repo
@@ -50,6 +66,12 @@ Use Taskwarrior directly with the repo-local rc:
 /opt/homebrew/opt/task/bin/task rc:.agentq-github-task/taskrc add +agentq "Plan local draft workflow"
 ```
 
+In a freshly bootstrapped repo, the equivalent command is:
+
+```bash
+/path/to/task rc:.agentq-task/taskrc add +agentq "Plan local draft workflow"
+```
+
 The local hook fills:
 
 - `agentq_mode=draft`
@@ -57,6 +79,8 @@ The local hook fills:
 - `agentq_exec_state=queued`
 - a stable `agentq_local_ref`
 - default planning doc metadata
+
+`agentq init` also writes `.codex/agentq.md` and an `AGENTS.md` reference so coding agents can discover the repo-local AgentQ workflow without extra setup.
 
 ### 3. Create the planning doc
 
